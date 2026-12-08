@@ -1,17 +1,21 @@
-\begin{table}[H]
+\begin{table*}[t]
 \centering
-\small
-\caption{CPU obtida pela carga do stress-ng (CPUs): mediana [IC 95\%].}
+\footnotesize
+\caption{CPU obtida pela carga concorrente (n\'ucleos) e vaz\~ao (req/s) no n\'ivel 8. C\'elulas: mediana [Q1; Q3] entre execu\c{c}\~oes.}
 \label{tab:custo}
-\begin{tabular}{lcccc}
+\begin{tabular}{lccc}
 \toprule
-\textbf{Modo} & \textbf{0 proc.} & \textbf{6 proc.} & \textbf{12 proc.} & \textbf{24 proc.} \\
+\textbf{Modo} & \textbf{P99 (ms)} & \textbf{CPU da carga} & \textbf{Vaz\~ao (req/s)} \\
 \midrule
-Sem isolamento & 0.0 [0.0; 0.0] & 6.0 [5.9; 6.0] & 10.2 [10.2; 10.8] & 10.2 [10.0; 10.3] \\
-Afinidade (taskset) & 0.0 [0.0; 0.0] & 6.0 [6.0; 6.0] & 10.1 [9.5; 10.4] & 10.0 [9.7; 10.3] \\
-cgroups (peso) & 0.0 [0.0; 0.0] & 6.0 [6.0; 6.0] & 10.2 [9.9; 10.3] & 10.8 [10.0; 10.9] \\
-Prioridade (nice) & 0.0 [0.0; 0.0] & 6.0 [6.0; 6.0] & 10.6 [10.5; 10.8] & 10.9 [10.8; 11.0] \\
-Adaptativo (eBPF) & 0.0 [0.0; 0.0] & 6.0 [6.0; 6.0] & 4.0 [3.9; 10.3] & 2.7 [2.2; 4.1] \\
+Sem isolamento & 7,49 [4,37; 9,76] & 3,94 [3,94; 3,95] & 99,2 [99,0; 99,2] \\
+\addlinespace[2pt]
+Afinidade & 1,30 [1,00; 2,42] & 3,00 [3,00; 3,00] & 99,5 [99,2; 99,5] \\
+\addlinespace[2pt]
+cgroups & 4,27 [3,24; 5,13] & 3,94 [3,93; 3,94] & 99,5 [99,5; 99,5] \\
+\addlinespace[2pt]
+Prioridade & 5,28 [4,21; 6,50] & 3,94 [3,94; 3,94] & 99,1 [99,0; 99,2] \\
+\addlinespace[2pt]
+Adaptativo & 4,16 [3,16; 5,06] & 1,30 [0,62; 1,93] & 99,6 [99,5; 99,6] \\
 \bottomrule
 \end{tabular}
-\end{table}
+\end{table*}

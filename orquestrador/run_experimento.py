@@ -23,6 +23,7 @@ import pathlib
 import random
 import shutil
 import signal
+import socket
 import statistics
 import subprocess
 import sys
@@ -165,7 +166,18 @@ def iniciar_nginx(preexec):
     conf = (conf.replace("@RUNDIR@", str(RUNDIR)).replace("@PORTA@", str(PORTA))
             .replace("@VIDEODIR@", str(RAIZ / "workloads/video")))
     (RUNDIR / "nginx.conf").write_text(conf)
-    subprocess.run(["nginx", "-c", str(RUNDIR / "nginx.conf")], preexec_fn=preexec, check=True)
+    # sobra de uma execução anterior (Ctrl+C, travamento) ocuparia a porta e faria o novo Nginx falhar
+    parar_nginx()
+    try:
+        with socket.create_connection(("127.0.0.1", PORTA), timeout=0.5):
+            raise RuntimeError(f"a porta {PORTA} já está em uso por outro processo; veja: sudo ss -ltnp | grep {PORTA}")
+    except OSError:
+        pass
+    r = subprocess.run(["nginx", "-c", str(RUNDIR / "nginx.conf")], preexec_fn=preexec, capture_output=True, text=True)
+    if r.returncode != 0:
+        log = (RUNDIR / "error.log")
+        cauda = log.read_text()[-300:].strip() if log.exists() else ""
+        raise RuntimeError("nginx não iniciou: " + (r.stderr.strip() or cauda or "sem mensagem")[-300:])
     for _ in range(50):
         if (RUNDIR / "nginx.pid").exists():
             try:
@@ -402,6 +414,7 @@ def main():
     with open(csv_path, "w", newline="") as f:
         w = csv.DictWriter(f, fieldnames=COLUNAS)
         w.writeheader()
+        seguidas = 0
         for ordem, (modo, nivel, rep) in enumerate(plano, 1):
             run_id = f"r{args.rodada}_{ordem:03d}"
             inicio = dt.datetime.now().isoformat(timespec="seconds")
@@ -424,6 +437,11 @@ def main():
             print(f"[{ordem:3d}/{len(plano)}] {modo:14s} n={nivel} rep={rep} "
                   f"p99={linha.get('lat_p99_ms')} ms thr={linha.get('thr_req_s')} "
                   f"({time.time() - t_ini:.0f}s) {obs}", flush=True)
+            seguidas = seguidas + 1 if obs.startswith("erro:") else 0
+            if seguidas >= 3:
+                print(f"\nABORTADO: {seguidas} execuções seguidas falharam ({obs}).\n"
+                      "Corrija o problema e rode de novo (esta rodada fica registrada com as falhas).", flush=True)
+                break
             time.sleep(args.cooldown)
     print("rodada concluída:", csv_path)
 

@@ -1,4 +1,4 @@
-# Relatório do piloto (3º marco)
+# Relatório do piloto (3º marco) e atualização do 4º marco
 
 Objetivo do marco: mostrar que o experimento **pode ser executado e medido** e identificar problemas metodológicos antes da coleta definitiva.
 
@@ -36,7 +36,7 @@ Uso médio de CPU do computador por nível de contenção: 32% (n=0), 37% (n=2),
 | 1 | **A linha de base (n=0) é pior que n=2.** | Mediana 3,4 ms em n=0 contra 0,6–0,7 ms em n=2, nos quatro modos, e nas rodadas 2 e 3. O CPU do computador estava em 32% mesmo sem `stress-ng`. | Provável efeito de gerenciamento de energia (frequência/estados de ociosidade) e/ou atividade em segundo plano. Fixar o governador em `performance`, fechar outros programas, registrar `cpupower frequency-info` e repetir o n=0 depois de um aquecimento. |
 | 2 | **Os níveis de contenção não acompanham o número de CPUs.** Com 12 CPUs lógicas, n=2 e n=4 ocupam só 37% e 54%. | Só n=8 (85% da CPU) separa os modos. | Definir os níveis como fração do número de CPUs (por exemplo 0, metade, 1× e 2× o número de CPUs) e registrar o número de CPUs de cada máquina. |
 | 3 | **Carga leve demais.** O servidor usa 2–7% de CPU e a vazão é ditada pelo ritmo do cliente, então ela não pode mostrar degradação. | Vazão ≈ 98 req/s em todas as 16 configurações; rebuffering ≤ 2%. | Medir também a vazão máxima (cliente em laço fechado, por exemplo `wrk`) e definir o limiar de rebuffering a partir da latência de referência. |
-| 4 | **Poucas repetições e muita variação.** | Coeficiente de variação do p99: mediana 0,25, máximo 0,55; o p99 de n=8 sem isolamento variou de 11,5 a 35,2 ms. | Pelo menos 10 repetições, 30–60 s por execução, mediana e intervalo interquartil, teste não paramétrico (Mann–Whitney). |
+| 4 | **Poucas repetições e muita variação.** | Coeficiente de variação do p99: mediana 0,25, máximo 0,55; o p99 de n=8 sem isolamento variou de 11,5 a 35,2 ms. | 30 repetições, 30 s por execução, mediana e intervalo interquartil, teste não paramétrico (Mann–Whitney). |
 | 5 | **O cliente Python compete pela mesma CPU.** | Com 50 espectadores na VM, o p99 foi 1214 ms e a vazão 140 req/s sem nenhuma contenção. | Cliente em C (`wrk`/`ab`) e/ou fixado em um núcleo próprio. Conferir com `$request_time` do Nginx. |
 | 6 | **PSI é do sistema inteiro.** | O PSI inclui o próprio `stress-ng` e o cliente. | Usar o PSI do cgroup do servidor (`cpu.pressure`) ou `run_delay` do worker em `/proc/PID/schedstat`. |
 | 7 | **O modo affinity mistura dois efeitos:** fixa o servidor no núcleo 0 e tira o `stress-ng` desse núcleo. | Implementação em `executar()`. | Separar em "affinity só do servidor" e "isolamento de CPU", ou renomear o modo. |
@@ -59,3 +59,46 @@ sudo ESPECTADORES=20 bash executar_piloto.sh 3 8
 ```
 
 O passo a passo completo está no PDF `como_rodar_piloto.pdf` entregue ao grupo.
+
+---
+
+## Atualização (08 a 11/11/2026): modo adaptativo, medição com eBPF e rodada 5
+
+Depois da rodada 3 foram acrescentados o **modo adaptativo** (`orquestrador/controlador.py`), a medição da espera do Nginx na
+fila (`/proc/PID/schedstat` e `workloads/fila_cpu.bt`) e o custo para a carga (CPU obtida pelo `stress-ng`).
+
+| Rodada | O que | Resultado |
+| --- | --- | --- |
+| 4 | Teste rápido, 5 modos | Funcionou |
+| **5** | **60 execuções: 5 modos × 4 níveis (0, 6, 12, 24) × 3 repetições, 8 s, 20 espectadores, 12 CPUs livres** | **Piloto principal da etapa; 60 de 60 válidas.** Análise: `analise/saida/piloto_rodada5/` |
+| 50, 60 (08/11) | Calibração do controlador e execução com eBPF | O `bpftrace` funcionou e concordou com o `schedstat` (19,2 × 18,8 ms/s). Usaram intervalo entre requisições de 0,25 s: não comparáveis com a rodada 5 |
+| 6, 7, 50, 60 (10/11) | Teste com `--cpus 4` e calibração | **Todas as execuções falharam** (`nginx ... exit status 1`). Causa não confirmada (provável sobra de execução ou porta 8080 ocupada). O orquestrador agora limpa o Nginx anterior, avisa se a porta está ocupada e aborta após 3 falhas seguidas. Rodadas removidas |
+
+### Resultados da rodada 5 (medianas, 3 repetições)
+
+Sem isolamento, com 0 / 6 / 12 / 24 processos de estresse:
+
+| Métrica | 0 | 6 | 12 | 24 |
+| --- | --- | --- | --- | --- |
+| Espera do Nginx na fila (ms/s) | 0,6 | 4,4 | 41,3 | 123,3 |
+| P99 (ms) | 16,4 | 10,7 | 5,7 | 13,7 |
+
+Com 24 processos: espera 123 ms/s sem isolamento, 8,4 (cgroups), 11,9 (adaptativo), 12,8 (prioridade), 24,2 (afinidade);
+P99 13,7 ms sem isolamento, 3,7 (cgroups), 6,6 (afinidade), 6,8 (prioridade), 7,0 (adaptativo); CPU obtida pela carga 10,2 sem
+isolamento, 10,8 (cgroups) e **2,7 (adaptativo)**. O controlador não agiu com 0 e 6 processos e reagiu em 0,4 a 0,6 s após o
+início do tráfego com 12 e 24. Correlação de Spearman espera × P99 nas 60 execuções: ρ = −0,03 (IC 95% −0,32 a 0,25).
+
+### Novos problemas metodológicos e ajustes
+
+| # | Problema | Ajuste |
+| --- | --- | --- |
+| 11 | A espera na fila cresce ~200×, mas o P99 não acompanha; com 12 CPUs livres o escalonador sempre encontra CPU ociosa | `--cpus 4`: Nginx, cliente e carga confinados às CPUs 0 a 3 (níveis 0, 2, 4, 8) |
+| 12 | P99 sem estresse maior que com 6 processos (já visto nos pilotos anteriores) | Governador `performance` durante a rodada (hipótese: estados de baixa frequência; não testada) |
+| 13 | O adaptativo cortou a carga de ~10 para 2,7 CPUs, mais que o necessário | Controlador em duas fases: primeiro só pesos, teto de CPU depois |
+| 14 | Rebuffering (> 20 ms) praticamente nulo em todos os modos | Recalcular com limites menores a partir de `amostras/` |
+| 15 | Rodadas com parâmetros diferentes (intervalo 0,25 × 0,2 s) não são comparáveis | Intervalo padrão do orquestrador alinhado em 0,2 s |
+| 16 | Tempo de reação do controlador incluía os 2 s de aquecimento | Reportar o tempo a partir do início do cliente |
+| 17 | Limiares do controlador vieram de um container de 2 CPUs | Calibrar com `--ctl-observar` na máquina de coleta |
+| 18 | Com 3 repetições nenhum teste é significativo (menor p = 0,1) | 30 repetições de 30 s na coleta definitiva |
+
+Os ajustes 11 a 13 foram implementados depois da rodada 5 e **ainda não foram avaliados em dados**.

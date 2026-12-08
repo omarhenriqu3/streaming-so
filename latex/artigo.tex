@@ -1,496 +1,270 @@
-\documentclass[12pt,a4paper]{article}
+\documentclass[12pt]{article}
 
-% ---------------------------------------------------------
-% PACOTES
-% ---------------------------------------------------------
+\usepackage{sbc-template}
+\usepackage{graphicx,url}
 \usepackage[utf8]{inputenc}
-\usepackage[T1]{fontenc}
 \usepackage[brazil]{babel}
-\usepackage{lmodern}
-\usepackage{geometry}
-\usepackage{setspace}
-\usepackage{indentfirst}
-\usepackage{graphicx}
 \usepackage{booktabs}
-\usepackage{tabularx}
-\usepackage{float}
-\usepackage{hyperref}
-\usepackage{amsmath}
+\usepackage{xcolor}
 \usepackage{tikz}
-\usepackage{url}
-\usepackage{caption}
+\usetikzlibrary{positioning,arrows.meta,decorations.pathreplacing,calc}
 
-\usetikzlibrary{positioning,arrows.meta}
+\renewcommand{\figurename}{Figura}
+\renewcommand{\tablename}{Tabela}
+\renewcommand{\refname}{Refer\^encias}
 
-% ---------------------------------------------------------
-% CONFIGURAÇÃO DOS LINKS
-% ---------------------------------------------------------
-\hypersetup{hidelinks}
+% Campos a completar na máquina do Davi (aparecem em vermelho no PDF)
+\newcommand{\apreencher}[1]{\textcolor{red}{[#1]}}
 
-% ---------------------------------------------------------
-% CONFIGURAÇÕES DA PÁGINA
-% ---------------------------------------------------------
-\geometry{
-    a4paper,
-    left=3cm,
-    right=2cm,
-    top=3cm,
-    bottom=2cm
+\sloppy
+
+\title{Streaming sob Conten\c{c}\~ao de Recursos:\\ Avalia\c{c}\~ao de Desempenho em Ambiente Linux}
+
+\author{Omar Henrique\inst{1}, Davi Patr\'icio\inst{1}}
+
+\address{Instituto Federal da Para\'iba (IFPB) -- Jo\~ao Pessoa -- PB -- Brasil\\
+  Disciplina de Sistemas Operacionais -- Prof. Paulo Ditarso Maciel Jr.
+  \email{omar.henrique@academico.ifpb.edu.br}
 }
 
-\onehalfspacing
-\setlength{\parindent}{1.25cm}
-
-% ---------------------------------------------------------
-% INFORMAÇÕES
-% ---------------------------------------------------------
-\title{
-    \textbf{Streaming sob Contenção de Recursos}\\
-    \large Avaliação de desempenho em ambiente Linux
-}
-
-\author{
-    Omar Henrique\\
-    Instituto Federal da Paraíba -- IFPB
-}
-
-\date{\today}
-
-% ---------------------------------------------------------
-% DOCUMENTO
-% ---------------------------------------------------------
 \begin{document}
-
-% =========================================================
-% CAPA
-% =========================================================
-\begin{titlepage}
-\begin{center}
-
-\textbf{INSTITUTO FEDERAL DA PARAÍBA -- IFPB}
-
-\vspace{1cm}
-
-\textbf{DISCIPLINA: SISTEMAS OPERACIONAIS}
-
-\vfill
-
-{\Large \textbf{STREAMING SOB CONTENÇÃO DE RECURSOS}}
-
-\vspace{0.5cm}
-
-{\large Avaliação de desempenho em ambiente Linux}
-
-\vfill
-
-\textbf{Omar Henrique e Davi Patrício}
-
-\vfill
-
-João Pessoa -- PB
-
-\the\year
-
-\end{center}
-\end{titlepage}
-
-
+\maketitle
 
 \begin{abstract}
-\noindent
-Servidores de streaming de vídeo são sensíveis à disputa por CPU, pois atrasos na entrega de segmentos
-elevam a latência de cauda e podem causar \textit{rebuffering}. Este trabalho avalia, em Linux nativo,
-como a contenção de CPU gerada pelo \textit{stress-ng} afeta um servidor Nginx e compara cinco modos de
-mitigação: nenhum isolamento, afinidade de CPU, cgroups v2 (pesos), prioridade (\textit{nice}) e uma
-mitigação adaptativa proposta, na qual um controlador mede a espera do Nginx na fila de execução do
-escalonador (via \texttt{schedstat} e eBPF) e ajusta limites de CPU em laço fechado. O planejamento
-prevê 5 modos, 4 níveis de contenção proporcionais ao número de CPUs lógicas e 10 repetições por
-configuração, com mediana, intervalos de confiança por \textit{bootstrap} e teste de Mann--Whitney com
-correção de Holm. Os resultados apresentados aqui são do \textbf{estudo piloto} (3 repetições, 12 CPUs
-lógicas): a espera do Nginx na fila cresce cerca de 200 vezes (de 0,6 para 123~ms/s) entre o
-\textit{baseline} e a contenção máxima, e todos os mecanismos a reduzem (de 5 a 15 vezes); porém,
-o P99 não acompanhou essa espera (correlação de Spearman $\rho=-0{,}03$), e a mitigação adaptativa
-protegeu o servidor ao custo de reduzir a CPU da carga concorrente de cerca de 10 para 2,7 CPUs, ao
-contrário do isolamento por pesos. Com 3 repetições nenhum teste pode ser significativo; a coleta
-definitiva fará essa verificação.
+This paper evaluates how CPU contention affects the latency of an Nginx server that delivers video segments over HTTP, comparing five conditions: no isolation, CPU affinity, cgroups v2, \texttt{nice} priority, and an adaptive mitigation driven by the run-queue wait read from \texttt{schedstat}. The definitive experiment has 600 runs (5 modes $\times$ 4 contention levels $\times$ 30 repetitions, 30~s each), with Nginx, a synthetic client of 20 viewers and \texttt{stress-ng} confined to four logical CPUs. Without isolation, the median P99 grew from 0.71 to 7.49~ms as contention rose from 0 to 8 processes, and the queue wait from 0.02 to 53.1~ms/s ($\rho=0.78$ with P99). At level 8, affinity gave the lowest P99 (1.30~ms) and the adaptive controller and cgroups were statistically indistinguishable (4.16 and 4.27~ms); the controller, however, cut the CPU obtained by the load from 3.94 to 1.30 cores, so it did not reduce cost relative to static isolation. The rebuffering proxy (fraction above 20~ms) was zero in 590 of 600 runs.
 \end{abstract}
 
-\newpage
-\tableofcontents
-\newpage
+\begin{resumo}
+Este trabalho avalia como a conten\c{c}\~ao de CPU afeta a lat\^encia de um servidor Nginx que entrega segmentos de v\'ideo por HTTP e compara cinco condi\c{c}\~oes: sem isolamento, afinidade de CPU, cgroups v2, prioridade por \texttt{nice} e mitiga\c{c}\~ao adaptativa guiada pela espera na fila lida em \texttt{schedstat}. O experimento definitivo tem 600 execu\c{c}\~oes (5 modos $\times$ 4 n\'iveis de conten\c{c}\~ao $\times$ 30 repeti\c{c}\~oes de 30~s), com Nginx, um cliente sint\'etico de 20 espectadores e o \texttt{stress-ng} confinados a quatro CPUs l\'ogicas. Sem isolamento, o P99 mediano cresceu de 0,71 para 7,49~ms quando a conten\c{c}\~ao foi de 0 a 8 processos, e a espera na fila de 0,02 para 53,1~ms/s ($\rho=0{,}78$ com o P99). No n\'ivel 8, a afinidade teve o menor P99 (1,30~ms), e o controlador adaptativo e o cgroups ficaram estatisticamente indistingu\'iveis (4,16 e 4,27~ms); o controlador, por\'em, reduziu a CPU obtida pela carga de 3,94 para 1,30 n\'ucleos, e portanto n\~ao reduziu o custo em rela\c{c}\~ao ao isolamento est\'atico. O \textit{proxy} de \textit{rebuffering} (fra\c{c}\~ao acima de 20~ms) foi nulo em 590 das 600 execu\c{c}\~oes.
+\end{resumo}
 
-% =========================================================
-\section{Introdução}
+%==================================================================================
+\section{Introdu\c{c}\~ao}
 
-O streaming de vídeo depende da capacidade do servidor de atender requisições de forma contínua. Quando
-a CPU é disputada por outros processos, o servidor passa mais tempo esperando para executar, o que
-aumenta a latência de cada resposta e, principalmente, a latência de cauda (P95/P99), que é a que
-interrompe a reprodução.
+O streaming de v\'ideo depende da capacidade do servidor de atender requisi\c{c}\~oes de forma cont\'inua. Quando a CPU \'e disputada por outros processos, o servidor passa mais tempo esperando para executar, o que aumenta a lat\^encia de cada resposta e, principalmente, a lat\^encia de cauda (P95/P99), que \'e a que interrompe a reprodu\c{c}\~ao.
 
-Este projeto analisa o impacto da contenção de CPU sobre um servidor de streaming, compara mecanismos de
-isolamento e priorização do Linux e propõe uma \textbf{mitigação adaptativa}: um controlador que detecta a
-contenção a partir de um sinal do escalonador, coletado com eBPF, e ajusta automaticamente os limites de CPU.
-O experimento é realizado em máquina física com Linux nativo, sem máquina virtual. O Nginx serve segmentos de
-vídeo, o \textit{stress-ng} gera a contenção e o projeto segue três etapas: \textit{baseline}, perturbação e
-mitigação.
+Este trabalho analisa o impacto da conten\c{c}\~ao de CPU sobre um servidor de streaming, compara mecanismos de isolamento e prioriza\c{c}\~ao do Linux e prop\~oe uma mitiga\c{c}\~ao adaptativa: um controlador que detecta a conten\c{c}\~ao a partir do tempo de espera na fila de execu\c{c}\~ao, lido em \texttt{/proc/PID/schedstat}, e ajusta automaticamente os limites de CPU. O eBPF \'e usado apenas como observador independente em uma coleta de valida\c{c}\~ao. O experimento \'e realizado em m\'aquina f\'isica com Linux nativo; o Nginx serve segmentos de v\'ideo, o \texttt{stress-ng} gera a conten\c{c}\~ao e o projeto segue tr\^es etapas: \textit{baseline}, perturba\c{c}\~ao e mitiga\c{c}\~ao.
 
-\subsection{Questões de pesquisa}
-\begin{description}
-    \item[RQ1] Como diferentes níveis de contenção de CPU afetam a latência (P95/P99) e o rebuffering de um
-    servidor de streaming?
-    \item[RQ2] Os mecanismos estáticos de isolamento (afinidade, cgroups e prioridade) reduzem esse impacto?
-    \item[RQ3] A espera do Nginx na fila de execução, medida com eBPF, explica o aumento da latência?
-    \item[RQ4] Uma mitigação adaptativa reduz a latência com menor custo para a carga concorrente do que o
-    isolamento estático?
-\end{description}
+\subsection{Quest\~oes de pesquisa e hip\'oteses}
 
-\subsection{Hipóteses}
-\begin{description}
-    \item[H1] O P99 e o rebuffering aumentam com o nível de contenção.
-    \item[H2] Ao menos um mecanismo estático reduz o P99 em relação ao cenário sem isolamento sob contenção alta.
-    \item[H3] A espera na fila de execução cresce com a contenção e acompanha o P99.
-    \item[H4] A mitigação adaptativa reduz o P99 em relação ao cenário sem isolamento, penalizando menos a
-    carga concorrente do que um limite fixo.
-\end{description}
+\textbf{RQ1}: como diferentes n\'iveis de conten\c{c}\~ao de CPU afetam a lat\^encia (P95/P99) e o \textit{rebuffering}? \textbf{RQ2}: os mecanismos est\'aticos (afinidade, cgroups, prioridade) reduzem esse impacto? \textbf{RQ3}: a espera do Nginx na fila, medida por \texttt{schedstat}, varia junto com a lat\^encia? \textbf{RQ4}: uma mitiga\c{c}\~ao adaptativa reduz a lat\^encia com menor custo para a carga concorrente do que o isolamento est\'atico?
 
-\subsection{Contribuições}
-(i) Um ambiente reprodutível e automatizado (orquestrador, cliente sintético, análise); (ii) a medição da
-espera do Nginx na fila de execução por duas vias independentes (\texttt{schedstat} e eBPF); (iii) um
-controlador adaptativo de código aberto; e (iv) uma avaliação que expõe quando a espera na fila é, ou não, um
-bom indicador de latência de cauda.
+\textbf{H1}: o P99 e o \textit{rebuffering} aumentam com a conten\c{c}\~ao. \textbf{H2}: ao menos um mecanismo est\'atico reduz o P99 em rela\c{c}\~ao ao cen\'ario sem isolamento sob conten\c{c}\~ao alta. \textbf{H3}: a espera na fila cresce com a conten\c{c}\~ao e acompanha o P99. \textbf{H4}: a mitiga\c{c}\~ao adaptativa reduz o P99 em rela\c{c}\~ao ao cen\'ario sem isolamento, penalizando menos a carga concorrente do que um limite fixo.
 
-% =========================================================
-\section{Fundamentação Teórica}
+\subsection{Contribui\c{c}\~oes}
 
-\subsection{Streaming de vídeo}
-O conteúdo é dividido em segmentos solicitados por HTTP. Atrasos na entrega comprometem a continuidade da
-reprodução. O cliente usado aqui é sintético: não reproduz vídeo real (HLS/DASH); requisita segmentos de
-400~KB e usa como proxy de \textit{rebuffering} a fração de segmentos entregues acima de um limite de tempo.
+(i) Um ambiente reprodut\'ivel e automatizado (orquestrador, cliente sint\'etico, an\'alise); (ii) a medi\c{c}\~ao da espera do Nginx na fila por duas vias independentes (\texttt{schedstat} e eBPF); (iii) um controlador adaptativo de c\'odigo aberto; e (iv) uma avalia\c{c}\~ao que mostra quando a espera na fila \'e, ou n\~ao, um bom indicador de lat\^encia de cauda.
 
-\subsection{Contenção de CPU e fila de execução}
-Cada CPU lógica mantém uma fila de execução (\textit{run queue}). Quando há mais tarefas prontas que CPUs, uma
-tarefa espera antes de executar e pode ser preemptada. A cadeia de efeitos esperada é: contenção $\rightarrow$
-espera na fila $\rightarrow$ aumento da latência por requisição $\rightarrow$ aumento do P99 $\rightarrow$
-rebuffering. O escalonador padrão do kernel utilizado (7.0) é baseado no EEVDF
-\cite{stoica1995eevdf}, que prioriza tarefas com menor tempo de espera acumulado, o que favorece tarefas
-curtas e que dormem com frequência, como um servidor ocioso entre requisições.
+%==================================================================================
+\section{Fundamenta\c{c}\~ao Te\'orica}
 
-\subsection{Isolamento e priorização no Linux}
-A afinidade de CPU (\texttt{taskset}, \texttt{sched\_setaffinity}) restringe em quais CPUs um processo executa.
-Os cgroups v2 \cite{cgroupv2} controlam o uso proporcional (\texttt{cpu.weight}, válido quando há disputa) e
-limitam o uso absoluto (\texttt{cpu.max}). A prioridade (\textit{nice}) altera o peso do processo no
-escalonador. Nenhum desses mecanismos é adaptativo: seus parâmetros são fixos durante a execução.
+\subsection{Streaming de v\'ideo}
+O conte\'udo \'e dividido em segmentos solicitados por HTTP, e atrasos na entrega comprometem a continuidade da reprodu\c{c}\~ao. O cliente usado aqui \'e sint\'etico: n\~ao reproduz v\'ideo real (HLS/DASH); requisita segmentos de 400~KB e usa como \textit{proxy} de \textit{rebuffering} a fra\c{c}\~ao de segmentos entregues acima de um limite de tempo.
+
+\subsection{Conten\c{c}\~ao de CPU e fila de execu\c{c}\~ao}
+Cada CPU l\'ogica mant\'em uma fila de execu\c{c}\~ao (\textit{run queue}). Quando h\'a mais tarefas prontas que CPUs, uma tarefa espera antes de executar e pode ser preemptada. A cadeia de efeitos esperada \'e: conten\c{c}\~ao $\rightarrow$ espera na fila $\rightarrow$ aumento da lat\^encia por requisi\c{c}\~ao $\rightarrow$ aumento do P99 $\rightarrow$ \textit{rebuffering}. O escalonador padr\~ao do kernel utilizado (s\'erie 7.0) emprega EEVDF \cite{stoica1995eevdf}, que prioriza tarefas com menor tempo de espera acumulado, o que favorece tarefas curtas e que dormem com frequ\^encia, como um servidor ocioso entre requisi\c{c}\~oes.
+
+\subsection{Isolamento e prioriza\c{c}\~ao no Linux}
+A afinidade de CPU (\texttt{taskset}, \texttt{sched\_setaffinity}) restringe em quais CPUs um processo executa. Os cgroups v2 \cite{kernel-cgroup2} controlam o uso proporcional (\texttt{cpu.weight}, v\'alido quando h\'a disputa) e limitam o uso absoluto (\texttt{cpu.max}). A prioridade (\texttt{nice}) altera o peso do processo no escalonador. Nenhum desses mecanismos \'e adaptativo: seus par\^ametros s\~ao fixos durante a execu\c{c}\~ao.
 
 \subsection{eBPF e observabilidade do escalonador}
-O eBPF executa programas verificados no kernel, associados a eventos como os do escalonador, sem alterar o
-kernel \cite{gregg2019bpf}. A espera de uma tarefa na fila pode ser medida pelo intervalo entre o
-\textit{wakeup} e o momento em que ela ganha a CPU, ou lida do contador acumulado \texttt{run\_delay} em
-\texttt{/proc/PID/schedstat}. Um programa de \textit{tracing} apenas observa: a ação é feita por um
-controlador em espaço de usuário. O \textit{sched\_ext} \cite{schedext} permite escrever o próprio escalonador
-em eBPF; está disponível no kernel utilizado, mas não é avaliado neste trabalho. Complementarmente, o PSI
-\cite{psi} informa a pressão de CPU do sistema.
+O eBPF executa programas verificados no kernel, associados a eventos como os do escalonador, sem alterar o kernel \cite{gregg2019bpf}. A espera pode ser observada por rastreamento de eventos de escalonamento ou pelo contador acumulado de tempo em fila em \texttt{/proc/PID/schedstat}. Aqui o controlador l\^e periodicamente o segundo campo de \texttt{schedstat}; o programa eBPF \texttt{fila\_cpu.bt} \'e um observador independente e n\~ao participa das decis\~oes. O \texttt{sched\_ext} \cite{kernel-sched-ext} permite escrever o pr\'oprio escalonador em eBPF; est\'a dispon\'ivel no kernel utilizado, mas n\~ao \'e avaliado. Complementarmente, o PSI \cite{kernel-psi} informa a press\~ao de CPU do sistema.
 
-\subsection{Mitigação adaptativa}
-É um laço fechado: medir a espera do Nginx $\rightarrow$ detectar contenção $\rightarrow$ decidir por limiar
-$\rightarrow$ ajustar \texttt{cpu.weight} e \texttt{cpu.max} do grupo que gera a carga $\rightarrow$ medir de
-novo. O controlador amostra a espera a cada 200~ms, sobe um degrau quando o sinal excede o limiar alto por 2
-janelas seguidas e relaxa um degrau quando fica abaixo do limiar baixo por 10 janelas (histerese). Os degraus
-têm duas fases: no degrau 1 só os pesos mudam (Nginx 400 e carga 10, equivalente ao isolamento estático por
-pesos); nos degraus 2 a 4 acrescenta-se um teto de CPU para a carga (50\%, 25\% e 10\% das CPUs). Assim, a ação
-mais barata para a carga vem primeiro. No piloto descrito na Seção~\ref{sec:resultados}, porém, o primeiro
-degrau já incluía o teto de 50\%; a versão em duas fases foi implementada depois dele. Atua apenas sobre os grupos do experimento e restaura os valores ao final.
+\subsection{Mitiga\c{c}\~ao adaptativa}
+\'E um la\c{c}o fechado: medir a espera do Nginx $\rightarrow$ detectar conten\c{c}\~ao $\rightarrow$ decidir por limiar $\rightarrow$ ajustar \texttt{cpu.weight} e \texttt{cpu.max} do grupo que gera a carga $\rightarrow$ medir de novo. O controlador l\^e \texttt{schedstat} em janelas de 200~ms; na coleta definitiva, sobe um degrau ap\'os duas janelas acima de 0,004 (4~ms/s) e relaxa ap\'os dez janelas abaixo de 0,001 (1~ms/s). Esses limiares foram escolhidos em uma rodada de calibra\c{c}\~ao em modo de observa\c{c}\~ao (Se\c{c}\~ao~\ref{sec:proc}); os valores iniciais do c\'odigo (0,02 e 0,005) vieram de um \textit{container} de 2 CPUs e n\~ao serviam a esta m\'aquina. O primeiro degrau altera somente os pesos (servidor 400, carga 10); os seguintes acrescentam tetos de CPU para a carga de 50\%, 25\% e 10\% das quatro CPUs experimentais. A pol\'itica atua apenas nos grupos criados pelo experimento.
 
-% =========================================================
+%==================================================================================
 \section{Trabalhos Relacionados}
 
-A importância da latência de cauda em serviços interativos é discutida por Dean e Barroso
-\cite{dean2013tail}, que mostram como pequenas variações em componentes se amplificam em sistemas
-distribuídos. Lozi \textit{et al.} \cite{lozi2016wasted} mostram que o escalonador do Linux pode deixar CPUs
-ociosas enquanto há tarefas esperando, o que torna a espera na fila um sinal relevante de desempenho.
+A import\^ancia da lat\^encia de cauda em servi\c{c}os interativos \'e discutida por Dean e Barroso \cite{dean2013tail}, que mostram como pequenas varia\c{c}\~oes em componentes se amplificam em sistemas distribu\'idos. Lozi et al. \cite{lozi2016wasted} mostram que o escalonador do Linux pode deixar CPUs ociosas enquanto h\'a tarefas esperando, o que torna a espera na fila um sinal relevante de desempenho.
 
-Sobre contenção entre cargas colocalizadas, Liu \textit{et al.} \cite{liu2021gap} observam que contêineres
-colocalizados podem sofrer lentidão de até $5\times$ por causa da diferença entre a CPU reservada e a CPU
-efetivamente obtida, que atribuem ao caráter conservador de trabalho do escalonador CFS, e propõem o rKube para
-corrigi-la. Jeffery \textit{et al.} \cite{jeffery2024tail} atribuem latências de cauda elevadas ao
-excesso de \textit{threads} de aplicações que ignoram sua cota de CPU e propõem um \textit{threadpool} que
-ajusta seus trabalhadores à cota disponível. Ferramentas de observabilidade com eBPF para medir a latência de
-fila do escalonador estão descritas por Gregg \cite{gregg2019bpf}.
+Sobre conten\c{c}\~ao entre cargas colocalizadas, Liu et al. \cite{liu2021gap} observam que cont\^eineres colocalizados podem sofrer lentid\~ao de at\'e 5$\times$ pela diferen\c{c}a entre a CPU reservada e a efetivamente obtida, atribu\'ida ao car\'ater conservador de trabalho do CFS, e prop\~oem o rKube. Jeffery et al. \cite{jeffery2024tail} atribuem lat\^encias de cauda elevadas ao excesso de \textit{threads} de aplica\c{c}\~oes que ignoram sua cota de CPU e prop\~oem um \textit{threadpool} que se ajusta \`a cota dispon\'ivel. Ferramentas de observabilidade com eBPF para medir a lat\^encia de fila do escalonador s\~ao descritas por Gregg \cite{gregg2019bpf}.
 
-Este trabalho difere dos anteriores em três pontos: compara, sob a mesma carga e na mesma máquina, mecanismos
-estáticos do Linux com uma mitigação adaptativa; usa a espera do próprio servidor na fila, medida por duas
-vias, como sinal de controle; e relata o custo da mitigação para a carga concorrente, além do ganho de latência.
+Este trabalho difere em tr\^es pontos: compara, sob a mesma carga e na mesma m\'aquina, mecanismos est\'aticos do Linux com uma mitiga\c{c}\~ao adaptativa; usa a espera do pr\'oprio servidor na fila como sinal de controle; e relata o custo da mitiga\c{c}\~ao para a carga concorrente, al\'em do ganho de lat\^encia.
 
-% =========================================================
+%==================================================================================
 \section{Metodologia Experimental}
 
 \subsection{Arquitetura do ambiente}
-O experimento roda em máquina física com Linux nativo. O orquestrador configura cada cenário, inicia o
-\textit{stress-ng}, o monitor eBPF e o controlador, executa o cliente e coleta os resultados
-(Figura~\ref{fig:arquitetura}).
+O experimento roda em m\'aquina f\'isica com Linux nativo. O projeto foi planejado inicialmente para uma m\'aquina virtual (VirtualBox), mas as tentativas na VM apresentaram esperas de E/S e travamentos sob carga, que contaminam a medi\c{c}\~ao de lat\^encia; por isso o experimento definitivo roda em Linux nativo. O orquestrador configura cada cen\'ario, inicia o \texttt{stress-ng} e o controlador, executa o cliente e coleta os resultados (Figura~\ref{fig:arq}).
 
-\begin{figure}[H]
-    \centering
-    \begin{tikzpicture}[
-        >=Stealth,
-        caixa/.style={
-            draw,
-            rounded corners=3pt,
-            align=center,
-            minimum height=1cm,
-            text width=3.2cm,
-            inner sep=6pt
-        },
-        fluxo/.style={-{Stealth}, thick}
-    ]
-
-    \node[caixa, text width=3.4cm] (maquina)
-        {Máquina física\\Linux nativo};
-
-    \node[caixa, below left=1.25cm and 2.0cm of maquina] (stress)
-        {\textit{stress-ng}\\Carga de CPU};
-
-    \node[caixa, below=1.25cm of maquina] (cliente)
-        {Cliente de requisições HTTP\\Streaming em Python};
-
-    \node[caixa, below right=1.25cm and 2.0cm of maquina] (nginx)
-        {Nginx\\Servidor HTTP};
-
-    \node[caixa, below=1.35cm of nginx] (segmentos)
-        {Segmentos de vídeo};
-
-    \node[caixa, below=1.35cm of cliente] (metricas)
-        {Coleta de métricas e\\registro dos resultados};
-
-    \node[caixa, below=1.35cm of stress] (controlador)
-        {Controlador adaptativo\\(cgroups v2)};
-
-    \node[caixa, below=1.35cm of metricas] (monitor)
-        {Monitor eBPF\\Espera na fila de execução};
-
-    \draw[fluxo] (maquina.south west) -- (stress.north);
-    \draw[fluxo] (maquina.south) -- (cliente.north);
-    \draw[fluxo] (maquina.south east) -- (nginx.north);
-
-    \draw[fluxo] (cliente.east) -- node[above, font=\small, align=center]
-        {Requisições HTTP} (nginx.west);
-
-    \draw[fluxo] (nginx.south) -- (segmentos.north);
-    \draw[fluxo] (cliente.south) -- (metricas.north);
-
-    % Mitigação adaptativa
-    \draw[fluxo, dashed] (nginx.east) -- ++(0.7,0) |- (monitor.east);
-    \draw[fluxo] (monitor.west) -| node[above, pos=0.2, font=\small]
-        {sinal} (controlador.south);
-    \draw[fluxo] (controlador.north) -- node[right, font=\small]
-        {\texttt{cpu.max}/\texttt{cpu.weight}} (stress.south);
-
-    \end{tikzpicture}
-    \caption{Arquitetura do ambiente experimental em Linux nativo, com o
-    monitor eBPF e o controlador adaptativo (setas tracejadas: observação).}
-    \label{fig:arquitetura}
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[>=Stealth, font=\scriptsize,
+  caixa/.style={draw, rounded corners=2pt, align=center, minimum height=0.8cm, text width=1.9cm, inner sep=3pt},
+  fluxo/.style={-{Stealth}, thick}]
+\node[caixa] (cli) {Cliente HTTP\\(Python, 20 espectadores)};
+\node[caixa, right=0.9cm of cli] (ngx) {Nginx\\1 \textit{worker}};
+\node[caixa, right=1.7cm of ngx] (ctl) {Controlador\\adaptativo};
+\node[caixa, below=0.9cm of cli] (met) {M\'etricas\\(CSV por execu\c{c}\~ao)};
+\node[caixa, below=0.9cm of ngx] (seg) {Segmentos\\de v\'ideo};
+\node[caixa, below=0.9cm of ctl] (str) {\texttt{stress-ng}\\carga de CPU};
+\draw[fluxo] (cli) -- node[above]{HTTP} (ngx);
+\draw[fluxo] (ngx) -- (seg);
+\draw[fluxo] (cli) -- (met);
+\draw[fluxo, dashed] (ngx) -- node[above, font=\tiny]{\texttt{schedstat}} (ctl);
+\draw[fluxo] (ctl) -- node[right]{\texttt{cpu.weight}} node[left]{\texttt{cpu.max}} (str);
+\end{tikzpicture}
+\caption{Arquitetura do ambiente. O controlador l\^e \texttt{schedstat} do Nginx (linha tracejada) e escreve nos cgroups; o eBPF, usado s\'o na valida\c{c}\~ao, n\~ao aparece no la\c{c}o.}
+\label{fig:arq}
 \end{figure}
 
+\subsection{Topologia}
+A m\'aquina tem 12 CPUs l\'ogicas. Para que a conten\c{c}\~ao dependa do n\'ivel de carga e n\~ao da folga do processador (rodada 5, com as 12 CPUs livres: $\rho=-0{,}03$ entre n\'ivel e P99), Nginx, cliente e \texttt{stress-ng} foram confinados \`as CPUs 0--3 (\textit{regi\~ao experimental}, $K=4$); o orquestrador, o controlador e o coletor eBPF ficam fixados nas CPUs 4--11. Os n\'iveis de carga seguem $K$: 0, $K/2$, $K$ e $2K$ processos. A Figura~\ref{fig:topo} mostra a aloca\c{c}\~ao por modo e a hierarquia de cgroups. No modo de afinidade, o Nginx fica na CPU~0 e o \texttt{stress-ng} nas CPUs 1--3; nos demais, os tr\^es compartilham as CPUs 0--3 e a diferen\c{c}a est\'a no peso (\texttt{cpu.weight} 400 para \texttt{so\_servidor} e 10 para \texttt{so\_carga} nos modos cgroups e adaptativo final; \texttt{nice} $-15$ no modo de prioridade). O \texttt{lscpu -e} mostra que as CPUs 0 e 1 s\~ao irm\~as SMT do mesmo n\'ucleo f\'isico, assim como 2 e 3 (dois n\'ucleos de desempenho, at\'e 4,4~GHz), enquanto as CPUs 4--11 s\~ao oito n\'ucleos de efici\^encia (at\'e 3,3~GHz): a regi\~ao experimental tem, portanto, \textbf{dois n\'ucleos f\'isicos e quatro \textit{threads}}, e o orquestrador roda nos n\'ucleos de efici\^encia. No modo de afinidade, o \texttt{stress-ng} na CPU 1 divide o n\'ucleo f\'isico com o Nginx.
 
+\begin{figure*}[t]
+\centering
+\begin{tikzpicture}[font=\scriptsize,
+  c/.style={draw, minimum width=0.75cm, minimum height=0.6cm},
+  ce/.style={c, fill=blue!15}, cx/.style={c, fill=gray!12},
+  b/.style={draw, minimum height=0.5cm, align=center, inner sep=2pt}]
+\foreach \i in {0,...,3} \node[ce] (c\i) at (0.8*\i,0) {\i};
+\foreach \i in {4,...,11} \node[cx] (c\i) at (0.8*\i,0) {\i};
+\draw[decorate,decoration={brace,amplitude=4pt}] (-0.4,0.45) -- (2.8,0.45) node[midway,above=4pt,align=center]{regi\~ao experimental (CPUs 0--3):\\Nginx, cliente, \texttt{stress-ng}};
+\draw[decorate,decoration={brace,amplitude=4pt}] (3.2,0.45) -- (9.2,0.45) node[midway,above=4pt,align=center]{orquestrador, controlador, eBPF (CPUs 4--11)};
+% por modo
+\node[anchor=east] at (-0.5,-1.0) {afinidade};
+\node[b, fill=orange!25, minimum width=0.75cm] at (0,-1.0) {Nginx};
+\node[b, fill=red!15, minimum width=2.35cm] at (1.6,-1.0) {\texttt{stress-ng}};
+\node[anchor=east] at (-0.5,-1.7) {demais modos};
+\node[b, fill=orange!25, minimum width=3.15cm] at (1.2,-1.7) {Nginx + \texttt{stress-ng}};
+\node[anchor=east] at (-0.5,-2.4) {cliente (todos)};
+\node[b, fill=green!15, minimum width=3.15cm] at (1.2,-2.4) {cliente Python};
+% cgroups
+\node[b, align=left, anchor=north west] (cg) at (4.3,-0.7) {\texttt{/sys/fs/cgroup/}\\ \hspace{0.3cm}\texttt{so\_servidor} (Nginx): \texttt{cpu.weight} 100 $\rightarrow$ 400\\ \hspace{0.3cm}\texttt{so\_carga} (\texttt{stress-ng}): \texttt{cpu.weight} 100 $\rightarrow$ 10;\\ \hspace{0.3cm}\texttt{cpu.max} max $\rightarrow$ 50\%, 25\%, 10\% (adaptativo)};
+\end{tikzpicture}
+\caption{Topologia: aloca\c{c}\~ao das 12 CPUs l\'ogicas, posicionamento dos processos por modo e cgroups usados. Em cgroups e prioridade os pesos s\~ao fixos; no adaptativo, a seta indica o valor inicial e o valor ap\'os o primeiro degrau.}
+\label{fig:topo}
+\end{figure*}
 
 \subsection{Hardware e software}
-\begin{table}[H]
+\begin{table}[t]
 \centering
+\footnotesize
 \caption{Ambiente experimental.}
-\label{tab:hardware}
+\label{tab:amb}
 \begin{tabular}{ll}
 \toprule
-\textbf{Componente} & \textbf{Especificação} \\
+\textbf{Componente} & \textbf{Especifica\c{c}\~ao} \\
 \midrule
-Processador & AMD Ryzen 5 5500U, 6 núcleos / 12 threads \\
-Processadores lógicos ($N$) & 12 \\
-Memória RAM & 8 GB \\
-Kernel & 7.0.0-43-generic (Ubuntu, distribuição \textit{resolute}) \\
-Suporte a \textit{sched\_ext} & Sim \\
-Ambiente & Máquina física, Linux nativo \\
+Notebook & Lenovo IdeaPad 1 15IAU7 \\
+Processador & Intel Core i5-1235U (12\textsuperscript{a} gera\c{c}\~ao): 2 n\'ucleos P com SMT e 8 n\'ucleos E \\
+CPUs l\'ogicas & 12 (usadas: 0--3, os dois n\'ucleos P com SMT) \\
+Mem\'oria RAM & 8 GB (7,0 GiB vis\'iveis ao sistema) \\
+Sistema & Ubuntu 26.04.1 LTS, kernel 7.0.0-43-generic \\
+Governador & \texttt{performance} (restaurado ao final) \\
+Nginx & 1.28.3 (Ubuntu) \\
+stress-ng & 0.20.01 \\
+Python & 3.14.4 \\
+bpftrace & v0.25.0 \\
+cgroups & v2 \\
+Ambiente & m\'aquina f\'isica, Linux nativo \\
 \bottomrule
 \end{tabular}
 \end{table}
-Softwares: Nginx (1 \textit{worker}, \texttt{sendfile} desligado), Python (cliente, orquestrador e
-controlador), \textit{stress-ng}, \textit{bpftrace}, \textit{taskset}, cgroups, \textit{nice} e
-\texttt{/proc} (PSI, \texttt{schedstat}, trocas de contexto).
+Nginx com 1 \textit{worker} e \texttt{sendfile} desligado; Python no cliente, orquestrador e controlador; \texttt{stress-ng --cpu N}; cgroups v2, afinidade, \texttt{nice} e m\'etricas de \texttt{/proc}. O \texttt{bpftrace} foi usado somente na execu\c{c}\~ao independente de valida\c{c}\~ao eBPF.
 
-\subsection{Fatores e configurações}
-Cinco modos: sem isolamento; afinidade (Nginx na CPU 0 e a carga nas demais); cgroups v2 por pesos (4096 para
-o servidor e 128 para a carga, via \texttt{cpu.shares}/\texttt{cpu.weight}); prioridade (\textit{nice} $-15$
-para o Nginx); e adaptativo. Quatro níveis de contenção proporcionais ao número $K$ de CPUs disponíveis ao experimento: 0, $K/2$, $K$ e $2K$
-processos do \textit{stress-ng}. São $5\times4=20$ configurações. No piloto, $K=N=12$ (0, 6, 12 e 24 processos).
-Como a contenção quase não afetou o P99 com 12 CPUs livres, a coleta definitiva \textbf{confina} Nginx, cliente e
-\textit{stress-ng} às CPUs 0 a 3 ($K=4$; níveis 0, 2, 4 e 8), mantendo o orquestrador e o monitor nas demais, e
-fixa o governador de frequência em \textit{performance} (restaurado ao final).
+\subsection{Fatores, vari\'aveis e repeti\c{c}\~oes}
+Cinco modos: sem isolamento; afinidade (Nginx na CPU 0, carga nas CPUs 1--3); cgroups v2 com pesos 400 (servidor) e 10 (carga); prioridade (\texttt{nice} $-15$ no Nginx); e adaptativo, inicialmente com pesos iguais e sem teto. Quatro n\'iveis de conten\c{c}\~ao (0, 2, 4 e 8 processos), logo 20 configura\c{c}\~oes. As vari\'aveis independentes s\~ao modo e n\'ivel; as dependentes, P95 e P99, \textit{rebuffering}, vaz\~ao, espera do Nginx na fila (ms/s), CPU obtida pela carga (n\'ucleos), trocas de contexto, PSI e tempo de rea\c{c}\~ao do controlador; s\~ao controlados 20 espectadores, intervalo de 0,2~s, aquecimento e resfriamento de 2~s, m\'aquina, kernel, governador e CPUs 0--3. A ordem das execu\c{c}\~oes \'e aleat\'oria com semente registrada.
 
-\subsection{Variáveis}
-\begin{table}[H]
+\textbf{Repeti\c{c}\~oes e execu\c{c}\~ao.} Foram feitas \textbf{30 repeti\c{c}\~oes por configura\c{c}\~ao}: 20 $\times$ 30 = 600 execu\c{c}\~oes, cada uma com 30~s medidos (mais 2~s de aquecimento e 2~s de resfriamento). A coleta (rodada 10) ocorreu em 22/11/2026, das 11h36 \`as 17h19, em uma \'unica sess\~ao, sem execu\c{c}\~oes descartadas e com ordem aleat\'oria das 600 combina\c{c}\~oes. Antes dela, um teste r\'apido de 10 execu\c{c}\~oes (rodada 9) validou o ambiente e tr\^es repeti\c{c}\~oes por n\'ivel do adaptativo em modo de observa\c{c}\~ao (rodada 70) calibraram os limiares do controlador. Os resultados das rodadas preliminares 7 e 8 (tr\^es repeti\c{c}\~oes de 8~s) n\~ao s\~ao usados aqui; a rodada 5 \'e citada apenas como motivo do confinamento de CPUs.
+
+\subsection{Carga, m\'etricas e procedimento}\label{sec:proc}
+O cliente Python mant\'em conex\~oes persistentes, simula 20 espectadores com intervalo de 0,2~s e registra a lat\^encia de cada segmento. Cada execu\c{c}\~ao tem aquecimento de 2~s, janela medida e intervalo de 2~s antes da pr\'oxima. A vaz\~ao \'e o total de respostas bem-sucedidas dividido pela dura\c{c}\~ao; P95, P99 e mediana s\~ao calculados por execu\c{c}\~ao. A fra\c{c}\~ao acima de 20~ms \'e o \textit{proxy} de \textit{rebuffering}. A espera \'e o incremento do segundo campo de \texttt{/proc/PID/schedstat} do \textit{worker} dividido pela dura\c{c}\~ao (ms/s); a CPU da carga \'e o incremento de tempo de CPU dos processos do \texttt{stress-ng} dividido pela dura\c{c}\~ao, em n\'ucleos. PSI e trocas involunt\'arias v\^em de contadores do sistema e do processo. A coleta eBPF \'e independente: houve amostras do rastreador na execu\c{c}\~ao da rodada 60 (espera de 19,2~ms/s contra 18,8~ms/s por \texttt{schedstat}), mas ela n\~ao integra a coleta definitiva nem foi usada pelo controlador.
+
+\subsection{Plano estat\'istico}
+A execu\c{c}\~ao \'e a unidade de an\'alise ($n=30$ por configura\c{c}\~ao). Para cada m\'etrica, modo e n\'ivel, calculam-se mediana, quartis e intervalo de confian\c{c}a de 95\% da mediana por \textit{bootstrap} \cite{efron1993bootstrap} (10\,000 reamostragens). Cada modo \'e comparado com sem isolamento no mesmo n\'ivel por Mann--Whitney bilateral \cite{mann1947test}, com delta de Cliff \cite{cliff1993dominance} como tamanho de efeito (valores negativos indicam P99 menor que o \textit{baseline}) e corre\c{c}\~ao de Holm \cite{holm1979simple} sobre os quatro contrastes de cada m\'etrica e n\'ivel. A associa\c{c}\~ao entre espera e P99 \'e medida pelo $\rho$ de Spearman. Comparou-se tamb\'em o adaptativo com cada mecanismo est\'atico (an\'alise \textit{post hoc}, Holm sobre tr\^es contrastes). Intervalos interquartis ($[Q1;Q3]$) descrevem a dispers\~ao das 30 execu\c{c}\~oes; intervalos de confian\c{c}a s\~ao indicados como IC.
+
+%==================================================================================
+\section{Resultados}
+\label{sec:res}
+
+Os resultados abaixo s\~ao da coleta definitiva (rodada 10): 600 execu\c{c}\~oes v\'alidas, $n=30$ por combina\c{c}\~ao de modo e n\'ivel. As tabelas trazem mediana [Q1; Q3] entre as 30 execu\c{c}\~oes.
+
+\subsection{Conten\c{c}\~ao e espera na fila (RQ1 e RQ3)}
+Sem isolamento, a espera do \textit{worker} na fila cresceu de 0,02 para 1,61, 40,88 e 53,10~ms/s nos n\'iveis 0, 2, 4 e 8 (Tabela~\ref{tab:espera}, Figura~\ref{fig:espera}), e o P99 mediano de 0,71 para 1,04, 3,01 e 7,49~ms (Tabela~\ref{tab:p99}, Figura~\ref{fig:p99}); o IC 95\% do P99 no n\'ivel 8 \'e [6,45; 8,89]~ms e o P95 mediano \'e 5,75~ms. Nos n\'iveis 0 e 2 nenhum mecanismo diferiu do \textit{baseline} quanto ao P99 (Holm $\geq 0{,}09$); em particular, o controlador adaptativo no n\'ivel 0 (0,83 contra 0,71~ms, Holm 0,60) n\~ao mostrou sobrecarga detect\'avel. Com algum mecanismo ativo, a espera no n\'ivel 8 ficou entre 3,51 (adaptativo) e 14,13~ms/s (afinidade). O PSI de CPU do sistema no n\'ivel 8 foi 76\% sem isolamento e 90\% no adaptativo; ele cobre todas as tarefas e n\~ao mede o Nginx, e o valor mais alto do adaptativo (tamb\'em 86\% no n\'ivel 4, contra 4\% sem isolamento) pode refletir o limite de CPU imposto \`a carga, hip\'otese n\~ao testada.
+
+\begin{figure}[t]
 \centering
-\caption{Variáveis do experimento.}
-\label{tab:variaveis}
-\begin{tabularx}{\textwidth}{lX}
-\toprule
-\textbf{Tipo} & \textbf{Variáveis} \\
-\midrule
-Independentes & modo (5 níveis); nível de contenção (0, $N/2$, $N$, $2N$) \\
-Dependentes & P95 e P99 da latência; \textit{rebuffering}; vazão; espera do Nginx na fila (ms por segundo);
-CPU obtida pela carga (CPUs); trocas de contexto; PSI; tempo de reação do controlador \\
-Controladas & conteúdo (20 segmentos de 400~KB); 20 espectadores a cerca de 5 req/s cada; duração; máquina e
-kernel; governador de CPU; CPUs do experimento ($K$); notebook na tomada \\
-\bottomrule
-\end{tabularx}
-\end{table}
-
-\subsection{Carga, métricas e procedimento}
-O cliente mantém conexões persistentes e registra a latência de cada requisição; o P95 e o P99 são calculados
-por execução. A espera na fila é o incremento de \texttt{run\_delay} do \textit{worker} do Nginx dividido pela
-duração (ms por segundo). O custo da carga é o tempo de CPU consumido pelo grupo do \textit{stress-ng} dividido
-pela duração (em número de CPUs). A ordem das execuções é sorteada com semente registrada; há aquecimento de
-2~s antes da medição e esfriamento entre execuções, e nenhuma rodada sobrescreve outra. O monitor eBPF
-(\texttt{fila\_cpu.bt}) foi validado em uma execução e concordou com o \texttt{schedstat}
-(19,2 contra 18,8~ms/s).
-
-\subsection{Plano estatístico}
-A unidade de análise é a execução ($n$ = repetições por configuração). Para cada métrica reportam-se a
-mediana, o intervalo interquartil e o IC de 95\% da mediana por \textit{bootstrap} percentil
-\cite{efron1993bootstrap} (10\,000 reamostragens). Cada modo é comparado ao \textit{baseline} sem isolamento no
-mesmo nível pelo teste de Mann--Whitney \cite{mann1947} bilateral, com tamanho de efeito pelo $\delta$ de Cliff
-\cite{cliff1993} e correção de Holm \cite{holm1979} por família (métrica $\times$ nível). A relação entre
-espera e P99 é avaliada pela correlação de Spearman. Com $n=3$ vs.\ $3$, o menor $p$ possível do teste é
-$0{,}1$; por isso o piloto não permite afirmar significância, e a coleta definitiva usa 10 repetições de 30~s
-(200 execuções).
-
-% =========================================================
-\section{Resultados}\label{sec:resultados}
-
-\noindent\textbf{Nota:} os resultados abaixo são do \textbf{estudo piloto} (rodada 5: 60 execuções, 3 repetições
-de 8~s por configuração, 20 espectadores, 12 CPUs lógicas). Eles devem ser substituídos pelos da coleta
-definitiva (10 repetições de 30~s) reexecutando \texttt{analise/estatistica.py}.
-
-\subsection{Contenção e espera na fila (RQ1 e RQ3)}
-Sem isolamento, a espera mediana do Nginx na fila foi de 0,6~ms/s sem estresse, 4,4 (6 processos), 41 (12) e
-123~ms/s (24), crescimento de cerca de 200 vezes (Tabela~\ref{tab:espera}, Figura~\ref{fig:espera}). A
-vazão caiu de 98,3 para 93,2~req/s.
-
-\begin{figure}[H]\centering
-\includegraphics[width=0.85\textwidth]{figuras/fig_espera_vs_contencao.png}
-\caption{Espera do Nginx na fila de execução por nível de contenção (mediana e IC 95\%, escala logarítmica).}
+\includegraphics[width=\columnwidth]{figuras/fig_espera.pdf}
+\caption{Espera do \textit{worker} Nginx na fila por n\'ivel de conten\c{c}\~ao (mediana e intervalo interquartil, $n=30$).}
 \label{fig:espera}
 \end{figure}
+
 \input{figuras/tab_espera.tex}
 
-O P99, entretanto, não acompanhou essa espera (Tabela~\ref{tab:p99}, Figura~\ref{fig:p99}): sem isolamento foi
-16,4~ms sem estresse, 10,7, 5,7 e 13,7~ms nos níveis 6, 12 e 24. A correlação de Spearman entre espera e P99
-nas 60 execuções foi $\rho=-0{,}03$ (IC 95\% $[-0{,}32;\,0{,}25]$, $p=0{,}81$). O \textit{rebuffering} (segmentos
-acima de 20~ms) foi praticamente nulo em todas as configurações e, por isso, não discrimina os modos.
-
-\begin{figure}[H]\centering
-\includegraphics[width=0.85\textwidth]{figuras/fig_p99_vs_contencao.png}
-\caption{P99 da latência por nível de contenção e modo (mediana e IC 95\% do bootstrap, $n=3$).}
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{figuras/fig_p99.pdf}
+\caption{P99 da lat\^encia por n\'ivel de conten\c{c}\~ao (mediana e intervalo interquartil, $n=30$).}
 \label{fig:p99}
 \end{figure}
+
 \input{figuras/tab_p99.tex}
 
-\subsection{Mecanismos estáticos (RQ2)}
-Com 24 processos, todos os mecanismos reduziram a espera de 123 para 8--24~ms/s (cgroups 8,4; adaptativo 11,9;
-prioridade 12,8; afinidade 24,2). O P99 mediano foi menor que o do \textit{baseline} (13,7~ms) em todos:
-cgroups 3,7; afinidade 6,6; prioridade 6,8; adaptativo 7,0~ms. Com $n=3$, nenhuma dessas diferenças é
-significativa após a correção de Holm ($p_{\text{Holm}}=0{,}4$, $|\delta|$ de Cliff entre 0,56 e 1,0). O
-\textit{baseline} sem estresse teve P99 acima do de 6 processos em quase todos os modos, comportamento já
-observado nos pilotos anteriores.
+A correla\c{c}\~ao de Spearman entre espera e P99 foi $\rho=0{,}78$ (IC 95\% [0,75; 0,81], $n=600$) e, dentro de cada modo ($n=120$), 0,90 sem isolamento, 0,86 em prioridade, 0,81 no adaptativo, 0,78 em cgroups e 0,70 em afinidade (todas com $p<0{,}001$). Como espera e P99 crescem com o n\'ivel, a associa\c{c}\~ao mistura o efeito da carga; al\'em disso, ela n\~ao ordena os mecanismos: no n\'ivel 8 o adaptativo teve a menor espera (3,51~ms/s) e P99 de 4,16~ms, enquanto a afinidade teve espera de 14,13~ms/s e o menor P99 (1,30~ms). A fra\c{c}\~ao de requisi\c{c}\~oes acima de 20~ms foi zero em 590 das 600 execu\c{c}\~oes e no m\'aximo 0,5\% nas outras 10 (cinco delas em afinidade), sem diferen\c{c}a significativa entre modos (Holm $\geq 0{,}66$).
 
-\subsection{Mitigação adaptativa e custo para a carga (RQ4)}
-O controlador não agiu com 0 e 6 processos. Com 12 e 24, atuou em média 2 a 3 vezes e reagiu em 0,4 a 0,6~s
-após o início do tráfego (mediana 0,61~s; Figura~\ref{fig:timeline}). A espera caiu de 123 para 12~ms/s no
-nível 24. O custo foi alto para a carga: ela obteve 2,7 CPUs, contra 10,2 sem isolamento e 10,8 com cgroups
-por pesos (Tabela~\ref{tab:custo}, Figura~\ref{fig:custo}). Ou seja, o isolamento por pesos protegeu o Nginx
-tão bem quanto o adaptativo, sem reduzir a CPU da carga.
+\subsection{Mecanismos est\'aticos (RQ2)}
+No n\'ivel 8, todos os mecanismos reduziram o P99 em rela\c{c}\~ao a 7,49~ms (Tabela~\ref{tab:custo}): afinidade 1,30~ms (IC 95\% [1,08; 2,00]; $\delta=-0{,}91$; Holm $<0{,}001$), cgroups 4,27~ms ($\delta=-0{,}53$; Holm $<0{,}001$) e prioridade 5,28~ms ($\delta=-0{,}30$; Holm 0,048, no limite). No n\'ivel 4, cgroups (2,24~ms, $\delta=-0{,}92$) reduziu o P99 em rela\c{c}\~ao a 3,01~ms, a afinidade n\~ao diferiu (2,24~ms; Holm 0,11) e a prioridade \textbf{piorou} (3,53~ms, $\delta=+0{,}80$; Holm $<0{,}001$). A afinidade tamb\'em n\~ao foi mon\'otona (2,24~ms no n\'ivel 4 e 1,30~ms no 8, com intervalo interquartil largo no n\'ivel 4). Quanto ao custo, a carga obteve 3,94 n\'ucleos em cgroups e prioridade, iguais ao \textit{baseline}, e 3,00 em afinidade, que a restringe \`as CPUs 1--3. As diferen\c{c}as de vaz\~ao ficaram em 99,1 a 99,6~req/s, no m\'aximo 0,5\% entre modos.
 
-\begin{figure}[H]\centering
-\includegraphics[width=0.85\textwidth]{figuras/fig_timeline_controlador.png}
-\caption{Execução com 24 processos: espera do Nginx e degrau do controlador. O tráfego começa em 2~s, após o
-aquecimento.}
-\label{fig:timeline}
-\end{figure}
 \input{figuras/tab_custo.tex}
 
-\begin{figure}[H]\centering
-\includegraphics[width=0.8\textwidth]{figuras/fig_custo_vs_p99.png}
-\caption{Proteção do Nginx (P99) contra a CPU obtida pela carga, com 24 processos.}
+\subsection{Mitiga\c{c}\~ao adaptativa e custo para a carga (RQ4)}
+\textbf{Calibra\c{c}\~ao.} Em modo de observa\c{c}\~ao (rodada 70, tr\^es execu\c{c}\~oes por n\'ivel), a espera mediana do Nginx foi 0 no n\'ivel 0, 0,0005 a 0,0026 no 2, 0,0022 a 0,0461 no 4 e 0,0042 a 0,0142 no 8 (fra\c{c}\~ao do tempo); adotaram-se ALTO\,=\,0,004 e BAIXO\,=\,0,001.
+
+\textbf{Comportamento.} O controlador n\~ao agiu em nenhuma das 30 execu\c{c}\~oes do n\'ivel 0, agiu em 12 de 30 no n\'ivel 2 (terminando no degrau 0 em 28 delas) e em 30 de 30 nos n\'iveis 4 e 8, com mediana de 0,40~s entre o in\'icio do tr\'afego e a primeira a\c{c}\~ao (m\'aximo 0,8~s nesses n\'iveis). Em 59 das 60 execu\c{c}\~oes dos n\'iveis 4 e 8 ele chegou a um teto de CPU, e em 33 ao teto de 10\%. O degrau oscilou: a mediana foi 8 mudan\c{c}as por execu\c{c}\~ao no n\'ivel 4 e 23 no n\'ivel 8, em 30~s (Figura~\ref{fig:tl}).
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{figuras/fig_timeline.pdf}
+\caption{Sinal de espera e degraus do controlador em uma execu\c{c}\~ao do n\'ivel 8 (r10\_003); as linhas pontilhadas s\~ao os limiares alto e baixo. Execu\c{c}\~ao individual, n\~ao um resumo.}
+\label{fig:tl}
+\end{figure}
+
+\textbf{Efeito e custo.} O P99 do adaptativo foi 2,18~ms no n\'ivel 4 e 4,16~ms no 8, menor que o \textit{baseline} ($\delta=-0{,}57$ e $-0{,}56$; Holm $<0{,}001$). Em compara\c{c}\~ao direta com os mecanismos est\'aticos, n\~ao diferiu de cgroups (Holm 0,12 e 0,74), nem da afinidade no n\'ivel 4 (Holm 0,71), foi melhor que a prioridade (Holm $<0{,}001$ e 0,004) e foi pior que a afinidade no n\'ivel 8 (4,16 contra 1,30~ms; $\delta=+0{,}82$; Holm $<0{,}001$). O custo foi o maior de todos: a carga obteve 0,56 n\'ucleo no n\'ivel 4 e 1,30 no 8 (Figura~\ref{fig:custo}), contra 3,94 sem isolamento, ou seja, 86\% e 67\% menos, e menos que em qualquer mecanismo est\'atico ($\delta=-1{,}00$; Holm $<0{,}001$). A Tabela~\ref{tab:degrau} mostra que tetos mais r\'igidos n\~ao reduziram o P99: no n\'ivel 4 as medianas foram 2,06, 2,16 e 2,31~ms nos degraus 2, 3 e 4, enquanto a CPU da carga caiu de 1,44 para 0,54 n\'ucleo.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{figuras/fig_custo_p99.pdf}
+\caption{P99 e CPU obtida pela carga no n\'ivel 8; cada ponto \'e uma execu\c{c}\~ao ($n=30$ por modo).}
 \label{fig:custo}
 \end{figure}
 
-% =========================================================
-\section{Discussão}
+\input{figuras/tab_degrau.tex}
 
-\textbf{RQ1/H1.} A contenção aumentou claramente a espera do Nginx (cerca de 200$\times$), mas o P99 e o
-\textit{rebuffering} não cresceram de forma monótona no piloto; H1 não foi confirmada para o P99. \textbf{RQ3/H3.}
-A primeira metade de H3 (a espera cresce com a contenção) foi confirmada; a segunda (acompanha o P99) não, dado
-$\rho\approx0$. Hipóteses não testadas para isso: (i) o EEVDF favorece o Nginx, que dorme entre requisições, de
-modo que cada espera é curta (alguns milissegundos por segundo) em relação ao P99; (ii) com 12 CPUs há capacidade
-ociosa que absorve o servidor de uma só \textit{thread}; (iii) o cliente Python, na mesma máquina, também
-disputa CPU e contribui para a latência medida; (iv) o P99 sem estresse mais alto sugere efeito de estados de
-baixa frequência da CPU. Por isso a coleta definitiva confina Nginx, cliente e carga a 4 CPUs e fixa o governador de
-CPU em \textit{performance}, o que testa as hipóteses (ii) e (iv).
+%==================================================================================
+\section{Discuss\~ao}
 
-\textbf{RQ2/H2.} Todos os mecanismos reduziram a espera e o P99 numericamente, mas a significância depende dos
-dados definitivos. \textbf{RQ4/H4.} O adaptativo reduziu a espera e o P99, mas pelo corte de \textit{cpu.max}
-na carga; no piloto, não custou menos que o isolamento por pesos, portanto H4 não foi sustentada. Como o primeiro
-degrau do controlador do piloto já aplicava um teto de 50\%, o controlador foi reestruturado em duas fases (peso
-primeiro, teto depois), o que o aproxima do \textit{cgroup} estático e deve reduzir o custo para a carga; isso será
-avaliado na coleta definitiva.
+\textbf{RQ1/H1.} A conten\c{c}\~ao elevou de forma mon\'otona a espera na fila e o P99 sem isolamento (de 0,71 a 7,49~ms), e o confinamento \`as quatro CPUs foi o que tornou isso mensur\'avel: com as 12 CPUs livres (rodada 5) o P99 n\~ao acompanhou o n\'ivel ($\rho=-0{,}03$). H1 \'e sustentada para o P99, mas n\~ao para o \textit{rebuffering}: o \textit{proxy} de 20~ms foi quase sempre nulo, porque mesmo o pior P99 mediano (7,49~ms) ficou longe do limite. Um limite menor ou um cliente que reproduza o \textit{buffer} do player seria necess\'ario para esse efeito aparecer.
 
-\textbf{Reação.} O controlador reagiu em cerca de 0,5~s após o tráfego começar, o que é adequado a execuções de
-30~s mas lento para picos curtos.
+\textbf{RQ3/H3.} A espera acompanha o P99 dentro de cada modo ($\rho$ de 0,70 a 0,90), mas n\~ao entre mecanismos: o adaptativo reduziu a espera do Nginx ao menor valor sem obter o menor P99. Uma explica\c{c}\~ao plaus\'ivel, n\~ao testada aqui, \'e que o \texttt{schedstat} mede s\'o a fila do \textit{worker}, enquanto a lat\^encia medida inclui a espera do pr\'oprio cliente, que divide as mesmas CPUs. A espera \'e, portanto, um bom indicador de que h\'a conten\c{c}\~ao, mas n\~ao um preditor do P99 entre pol\'iticas diferentes.
 
-% =========================================================
-\section{Ameaças à Validação}
+\textbf{RQ2/H2.} H2 \'e sustentada: ao menos um mecanismo est\'atico reduziu o P99 sob conten\c{c}\~ao alta com efeito grande e significativo (afinidade e cgroups no n\'ivel 8; cgroups no 4). A prioridade por \texttt{nice} foi o mecanismo menos confi\'avel (pior que o \textit{baseline} no n\'ivel 4 e s\'o no limite da signific\^ancia no 8). A afinidade teve o menor P99 no n\'ivel 8 com a carga mantendo tr\^es dos quatro n\'ucleos, mas o resultado n\~ao foi mon\'otono e a causa n\~ao foi investigada; uma hip\'otese \'e que a CPU 0 fica livre dos processos do \texttt{stress-ng} (a CPU 1, sua irm\~a SMT, n\~ao fica). Os cgroups deram P99 pr\'oximo ao melhor sem tirar CPU da carga.
 
+\textbf{RQ4/H4.} H4 tem duas partes. A primeira, reduzir o P99 em rela\c{c}\~ao ao \textit{baseline}, \'e sustentada (n\'iveis 4 e 8). A segunda, penalizar menos a carga que o isolamento fixo, n\~ao: o adaptativo igualou o P99 dos cgroups, que s\'o usam pesos e n\~ao t\^em custo, e retirou da carga de 67\% a 86\% da CPU. Os tetos de CPU, portanto, n\~ao acrescentaram prote\c{c}\~ao al\'em da obtida pelos pesos, que o primeiro degrau j\'a aplica. Dois fatores podem agravar o custo: os limiares calibrados com apenas tr\^es execu\c{c}\~oes, que levaram o controlador ao teto de 10\% em mais da metade das execu\c{c}\~oes, e a oscila\c{c}\~ao dos degraus. Ressalva: n\~ao foi avaliado um teto fixo de CPU (\texttt{cpu.max}) sem adapta\c{c}\~ao, que \'e a compara\c{c}\~ao mais direta com o texto da hip\'otese; os mecanismos est\'aticos testados n\~ao t\^em teto.
+
+%==================================================================================
+\section{Amea\c{c}as \`a Valida\c{c}\~ao}
 \begin{itemize}
-    \item \textbf{Poucas repetições no piloto.} Com $n=3$ nenhum teste pode ser significativo; os resultados são
-    indícios.
-    \item \textbf{Cliente sintético na mesma máquina.} Não reproduz um player real, e o cliente disputa CPU com o
-    servidor e a carga.
-    \item \textbf{Uma única máquina e kernel.} Os níveis em que o efeito aparece dependem do hardware e do
-    escalonador (EEVDF).
-    \item \textbf{Limiar do controlador.} Os valores padrão (0,02 e 0,005) vieram de um \textit{container} de 2 CPUs
-    e não foram recalibrados para a máquina de 12 CPUs.
-    \item \textbf{Proxy de \textit{rebuffering}.} O limite de 20~ms quase nunca foi excedido; limites menores
-    podem ser recalculados a partir das amostras por requisição.
-    \item \textbf{Sobrecarga do eBPF} não foi medida; o \texttt{schedstat} é o sinal do controlador.
-    \item \textbf{Carga sintética.} O \textit{stress-ng} é puramente de CPU e não representa uma aplicação real.
-    \item \textbf{Variação entre rodadas.} Rodadas executadas com parâmetros diferentes (por exemplo, o
-    intervalo entre requisições) não são comparáveis.
+\item \textbf{Cliente sint\'etico na mesma m\'aquina.} O cliente pede segmentos est\'aticos de 400~KB, n\~ao \'e um \textit{player} HLS/DASH, e compartilha as quatro CPUs com servidor e carga; sua pr\'opria espera entra na lat\^encia medida.
+\item \textbf{Uma m\'aquina, um kernel, uma sess\~ao.} Todos os dados v\^em de um notebook (12 CPUs l\'ogicas, Ubuntu 26.04.1, kernel 7.0.0-43-generic), coletados em 5h43min de um mesmo dia. A ordem aleat\'oria dilui deriva t\'ermica ou de fundo, e n\~ao houve deriva forte no \textit{baseline} do n\'ivel 0 ($\rho=-0{,}16$ entre ordem e P99), mas fatores ambientais n\~ao foram registrados.
+\item \textbf{Hardware h\'ibrido e SMT.} A regi\~ao experimental s\~ao os dois n\'ucleos de desempenho com SMT (quatro \textit{threads}); a contenção medida inclui a divis\~ao do n\'ucleo f\'isico entre \textit{threads} irm\~as, e os resultados podem n\~ao valer para processadores sem SMT ou n\~ao h\'ibridos.
+\item \textbf{Calibra\c{c}\~ao do controlador.} Os limiares foram escolhidos com tr\^es execu\c{c}\~oes por n\'ivel na mesma m\'aquina e sess\~ao e n\~ao houve an\'alise de sensibilidade; outros valores, janelas ou histerese podem mudar o custo e a oscila\c{c}\~ao.
+\item \textbf{Falta de teto fixo.} N\~ao h\'a modo est\'atico com \texttt{cpu.max}; a compara\c{c}\~ao de custo \'e com pesos, afinidade e \texttt{nice}.
+\item \textbf{Comparações m\'ultiplas.} A corre\c{c}\~ao de Holm cobre os quatro contrastes de cada m\'etrica e n\'ivel, n\~ao todas as an\'alises; os contrastes do adaptativo contra os est\'aticos s\~ao \textit{post hoc}, e a prioridade no n\'ivel 8 (Holm 0,048) est\'a no limite.
+\item \textbf{Proxies e contadores.} A fra\c{c}\~ao acima de 20~ms foi quase sempre zero, e o PSI \'e do sistema inteiro.
+\item \textbf{eBPF.} Executado em uma coleta independente (uma configura\c{c}\~ao, 10~s), fora do experimento definitivo; a sobrecarga do rastreamento n\~ao foi quantificada.
+\item \textbf{Carga sint\'etica.} O \texttt{stress-ng} n\~ao representa a mistura de CPU, rede e E/S de aplica\c{c}\~oes reais.
 \end{itemize}
 
-% =========================================================
-\section{Conclusões}
+%==================================================================================
+\section{Conclus\~oes}
 
-No piloto, a contenção de CPU aumentou cerca de 200 vezes a espera do Nginx na fila de execução, e essa espera
-pôde ser medida por duas vias concordantes (\texttt{schedstat} e eBPF). Os quatro mecanismos a reduziram de 5 a 15
-vezes, mas a latência P99 não acompanhou a espera, e a mitigação adaptativa, apesar de reagir em cerca de
-0,5~s, protegeu o servidor cortando a CPU da carga, enquanto o isolamento por pesos o fez sem esse custo. As
-respostas às questões de pesquisa são, portanto, preliminares: RQ1 e RQ3 parcialmente confirmadas, RQ2 numérica
-mas sem significância, RQ4 não sustentada.
+Com 30 repeti\c{c}\~oes por configura\c{c}\~ao, a conten\c{c}\~ao de CPU elevou a espera do Nginx na fila (de 0,02 a 53,1~ms/s) e o P99 (de 0,71 a 7,49~ms) sem isolamento, e os efeitos s\~ao claros nos n\'iveis 4 e 8. Para RQ1, a conten\c{c}\~ao eleva espera e lat\^encia de cauda, mas o \textit{rebuffering} medido por 20~ms n\~ao se manifestou (zero em 590 das 600 execu\c{c}\~oes). Para RQ2, afinidade (1,30~ms) e cgroups (4,27~ms) reduziram o P99 no n\'ivel 8 de modo significativo, enquanto a prioridade por \texttt{nice} foi inconsistente. Para RQ3, a espera acompanha o P99 dentro de cada mecanismo ($\rho$ de 0,70 a 0,90), mas n\~ao o prediz entre mecanismos. Para RQ4, o controlador adaptativo reagiu em 0,4~s e reduziu o P99 em rela\c{c}\~ao ao \textit{baseline}, mas igualou os cgroups ao custo de 67\% a 86\% da CPU da carga; com estes par\^ametros ele n\~ao oferece vantagem sobre pesos est\'aticos, e s\'o a afinidade o superou em P99 no n\'ivel 8.
 
-Trabalhos seguintes: a coleta definitiva (10 repetições de 30~s) com análise estatística completa; a
-recalibração dos limiares; a avaliação do confinamento a 4 CPUs e do controlador em duas fases; a medição da sobrecarga do eBPF; e a avaliação de um escalonador \textit{sched\_ext}.
+\textbf{Trabalhos seguintes:} avaliar um teto fixo de CPU como \textit{baseline}; reduzir o custo do controlador (limiares maiores, histerese, relaxamento mais r\'apido, parada no degrau de pesos) e medir sua sensibilidade; investigar por que a afinidade teve o menor P99; repetir com SMT desligado ou em processador n\~ao h\'ibrido; usar um cliente que modele o \textit{buffer} do player; e repetir em outras m\'aquinas. O \texttt{sched\_ext} permanece como possibilidade futura, n\~ao implementada.
 
-% =========================================================
-\begin{thebibliography}{99}
-\bibitem{dean2013tail} Dean, J.; Barroso, L. A. The Tail at Scale. \textit{Communications of the ACM}, v. 56, n. 2, p. 74--80, 2013.
-\bibitem{lozi2016wasted} Lozi, J.-P.; Lepers, B.; Funston, J.; Gaud, F.; Quéma, V.; Fedorova, A. The Linux Scheduler: a Decade of Wasted Cores. In: \textit{EuroSys}, 2016.
-\bibitem{liu2021gap} Liu, L.; Wang, H.; Wang, A.; Xiao, M.; Cheng, Y.; Chen, S. Mind the Gap: Broken Promises of CPU Reservations in Containerized Multi-tenant Clouds. In: \textit{ACM Symposium on Cloud Computing (SoCC)}, 2021.
-\bibitem{jeffery2024tail} Jeffery, A.; Jensen, C.; Mortier, R. Reducing Tail Latencies Through Environment- and Neighbour-aware Thread Management. arXiv:2407.11582, 2024.
-\bibitem{gregg2019bpf} Gregg, B. \textit{BPF Performance Tools}. Addison-Wesley, 2019.
-\bibitem{stoica1995eevdf} Stoica, I.; Abdel-Wahab, H. Earliest Eligible Virtual Deadline First: A Flexible and Accurate Mechanism for Proportional Share Resource Allocation. Technical Report TR-95-22, Old Dominion University, 1995.
-\bibitem{cgroupv2} Linux Kernel Documentation. Control Group v2. \url{https://docs.kernel.org/admin-guide/cgroup-v2.html}.
-\bibitem{psi} Linux Kernel Documentation. PSI -- Pressure Stall Information. \url{https://docs.kernel.org/accounting/psi.html}.
-\bibitem{schedext} Linux Kernel Documentation. Extensible Scheduler Class (sched\_ext). \url{https://docs.kernel.org/scheduler/sched-ext.html}.
-\bibitem{efron1993bootstrap} Efron, B.; Tibshirani, R. J. \textit{An Introduction to the Bootstrap}. Chapman \& Hall, 1993.
-\bibitem{mann1947} Mann, H. B.; Whitney, D. R. On a Test of Whether One of Two Random Variables is Stochastically Larger than the Other. \textit{Annals of Mathematical Statistics}, v. 18, n. 1, p. 50--60, 1947.
-\bibitem{cliff1993} Cliff, N. Dominance Statistics: Ordinal Analyses to Answer Ordinal Questions. \textit{Psychological Bulletin}, v. 114, n. 3, p. 494--509, 1993.
-\bibitem{holm1979} Holm, S. A Simple Sequentially Rejective Multiple Test Procedure. \textit{Scandinavian Journal of Statistics}, v. 6, n. 2, p. 65--70, 1979.
-\end{thebibliography}
+\bibliographystyle{sbc}
+\bibliography{referencias}
 
 \end{document}

@@ -1,335 +1,124 @@
 # Streaming sob Contenção de Recursos (Linux, Nginx)
 
-## Disciplina
+**Sistemas Operacionais — IFPB** · Omar Henrique e Davi Patrício · Prof. Paulo Ditarso Maciel Jr.
 
-**Sistemas Operacionais — IFPB**
+## Objetivo
 
-## Objetivo e escopo
+Estudar o impacto da contenção de CPU sobre um servidor de streaming de vídeo (Nginx), comparar mecanismos de
+isolamento do Linux e avaliar uma **mitigação adaptativa**: um controlador que mede a espera do Nginx na fila de
+execução do escalonador e ajusta, em laço fechado, os limites de CPU da carga concorrente.
 
-Este projeto investiga o impacto da contenção de CPU no desempenho de um servidor de streaming de vídeo e avalia se mecanismos de isolamento de CPU do Linux conseguem reduzir essa degradação.
+O experimento roda em máquina física com Linux nativo (sem VM). Os resultados valem para essa plataforma e não
+representam um provedor real de streaming.
 
-O experimento será executado em uma máquina física com Linux nativo (sem máquina virtual). O servidor de streaming será o Nginx, com segmentos de vídeo pré-gerados. Um cliente sintético solicitará os segmentos continuamente enquanto processos concorrentes gerados pelo `stress-ng` disputam CPU com o servidor.
+### Questões de pesquisa e hipóteses
 
-Os resultados representam **esta plataforma experimental local** e não um provedor real de streaming em nuvem.
-
-### Perguntas de pesquisa
-
-1. Como o aumento do número de processos concorrentes afeta o throughput, a latência de resposta e a taxa de rebuffering?
-2. Mecanismos de isolamento de CPU reduzem essa degradação? Qual apresenta melhor resultado?
-3. O efeito observado nas métricas do sistema operacional acompanha o efeito observado nas métricas de desempenho do streaming?
-
----
-
-# 1. Arquitetura do ambiente experimental
-
-```mermaid
-flowchart LR
-    subgraph HOST["Notebook do pesquisador"]
-        direction TB
-        subgraph VBOX["Linux nativo"]
-            direction TB
-            subgraph VM["Ambiente de execução"]
-                direction LR
-                ORQ["Orquestrador<br/>Bash / Python"]
-                ISO["Isolamento de CPU<br/>taskset · cgroups v2 · nice/chrt"]
-                NGINX["Nginx<br/>Servidor de streaming"]
-                STRESS["stress-ng<br/>Carga concorrente"]
-                CLIENT["Cliente sintético<br/>Python"]
-                OBS["Observação do SO<br/>perf stat · PSI"]
-                ORQ -->|"aplica configuração"| ISO
-                ISO -.->|"protege / prioriza"| NGINX
-                ORQ -->|"inicia carga"| STRESS
-                STRESS -.->|"disputa CPU"| NGINX
-                ORQ -->|"inicia cliente"| CLIENT
-                CLIENT -->|"HTTP / t0"| NGINX
-                NGINX -->|"segmento / t1"| CLIENT
-                OBS -.->|"mede durante o teste"| NGINX
-            end
-        end
-        CSV[("resultados/brutos<br/>CSV por execução")]
-    end
-    ORQ -->|"registra amostra"| CSV
-```
-
-### Funcionamento
-
-- O **Nginx** disponibiliza segmentos de vídeo pré-gerados.
-- O **cliente sintético** solicita os segmentos em sequência, simulando uma reprodução contínua.
-- O **stress-ng** gera processos concorrentes que disputam CPU com o servidor.
-- O **orquestrador** seleciona a configuração, aplica o isolamento, inicia a carga, executa o cliente e registra os resultados.
-- As ferramentas de observação coletam informações do sistema operacional durante o experimento.
-
----
-
-# 2. Hardware e software
-
-## Hardware
-
-| Item | Especificação |
-|---|---|
-| Equipamento | Notebook do pesquisador |
-| CPU do host | 6 núcleos / 12 threads |
-| Memória do host | 8 GB |
-| Armazenamento | ~239 GB |
-| Ambiente | Linux nativo (sem VM) |
-| Sistema operacional | A registrar (Ubuntu, kernel 7.0.0-43-generic) |
-| CPUs lógicas (N) | 12 |
-
-## Software
-
-| Software | Utilização |
-|---|---|
-| Nginx | Servidor de streaming |
-| stress-ng | Geração de contenção de CPU |
-| taskset / sched_setaffinity | Afinidade de CPU |
-| cgroups v2 (v1 no piloto) | Limitação/garantia de CPU; o orquestrador detecta a versão |
-| nice / chrt | Prioridade de processos |
-| Cliente Python (`workloads/cliente_streaming.py`) | Requisições HTTP, latência e rebuffering (usado no piloto) |
-| ab / wrk | Previstos para a coleta definitiva (throughput máximo, cliente em C) |
-| /proc/PID/status | Context switches do worker do Nginx (usado no piloto) |
-| perf stat | Opcional; não funcionou no container do piloto |
-| /proc/pressure/cpu | PSI de CPU |
-| Python / Bash | Cliente, orquestração e coleta |
-| Pandas / SciPy / Matplotlib | Análise e visualização |
-
-Antes da coleta definitiva, serão registradas em `docs/ambiente.md` as versões do kernel, Nginx e demais componentes relevantes.
-
----
-
-# 3. Fatores e configurações comparados
-
-O experimento combina dois fatores:
-
-| Fator | Níveis |
-|---|---|
-| **Modo de isolamento** | Sem isolamento; CPU affinity; cgroups; prioridade elevada |
-| **Nível de contenção** | 0; 2; 4; 8 processos concorrentes |
-| **Condições fixas** | Mesmo conteúdo e mesma taxa de solicitação |
-
-### Total
-
-**4 modos × 4 níveis de contenção = 16 configurações**
-
-| Configuração | Isolamento | Contenção |
-|---|---|---:|
-| C01 | Sem isolamento | 0 |
-| C02 | Sem isolamento | 2 |
-| C03 | Sem isolamento | 4 |
-| C04 | Sem isolamento | 8 |
-| C05 | CPU affinity | 0 |
-| C06 | CPU affinity | 2 |
-| C07 | CPU affinity | 4 |
-| C08 | CPU affinity | 8 |
-| C09 | cgroups | 0 |
-| C10 | cgroups | 2 |
-| C11 | cgroups | 4 |
-| C12 | cgroups | 8 |
-| C13 | Prioridade | 0 |
-| C14 | Prioridade | 2 |
-| C15 | Prioridade | 4 |
-| C16 | Prioridade | 8 |
-
----
-
-# 4. Workloads
-
-| ID | Componente | Função |
+| | Questão | Hipótese |
 |---|---|---|
-| W1 | Cliente de streaming | Solicita segmentos de vídeo em sequência ao Nginx |
-| W2 | stress-ng | Gera processos concorrentes que disputam CPU |
+| RQ1 | Como a contenção de CPU afeta a latência (P95/P99) e o rebuffering? | H1: P99 e rebuffering aumentam com a contenção |
+| RQ2 | Os mecanismos estáticos (afinidade, cgroups, prioridade) reduzem o impacto? | H2: ao menos um reduz o P99 sob contenção alta |
+| RQ3 | A espera do Nginx na fila de execução explica a latência? | H3: a espera cresce com a contenção e acompanha o P99 |
+| RQ4 | Uma mitigação adaptativa reduz a latência com menos custo para a carga que o isolamento estático? | H4: sim |
 
-O conteúdo e a taxa de solicitação devem permanecer constantes entre as configurações.
+## Estado atual (leia primeiro)
 
----
-
-# 5. Métricas
-
-A métrica central é a degradação provocada pela contenção e o quanto cada mecanismo de isolamento consegue recuperar o desempenho.
-
-| Métrica | Definição | Coleta |
-|---|---|---|
-| Throughput | Segmentos ou Mbps entregues por segundo | Cliente Python (`ab` / `wrk` na definitiva) |
-| Latência | Tempo entre requisição e recebimento do segmento | Cliente Python |
-| P95 / P99 | Percentis de cauda da latência | Cliente Python |
-| Rebuffering | Segmentos que não chegam a tempo de manter a reprodução | Cliente Python |
-| Uso de CPU | CPU utilizada pelo Nginx | `/proc/PID/stat` (cgroups) |
-| Context switches | Trocas de contexto | `/proc/PID/status` (`perf stat` opcional) |
-| PSI de CPU | Pressão causada pela indisponibilidade de CPU | `/proc/pressure/cpu` |
-
-Para as métricas numéricas serão consideradas, quando aplicável: média, mediana, desvio padrão, p95 e p99.
-
----
-
-# 6. Ferramentas de medição
-
-- `ab` ou `wrk` — geração de requisições HTTP.
-- Cliente próprio em Python — simulação do streaming e cálculo de rebuffering.
-- `stress-ng` — geração de contenção.
-- `taskset` — afinidade de CPU.
-- cgroups v2 — controle de CPU.
-- `nice` / `chrt` — prioridade.
-- `perf stat` — observação de desempenho e context switches.
-- `/proc/pressure/cpu` — PSI.
-- Bash/Python — automação e consolidação dos resultados.
-
----
-
-# 7. Quantidade de repetições
-
-| Item | Quantidade |
-|---|---:|
-| Piloto | 3 execuções por configuração (48 execuções; ver `docs/relatorio_piloto.md`) |
-| Coleta definitiva | 5 execuções por configuração |
-| Configurações | 16 |
-| Execuções definitivas | **80** |
-| Duração de cada execução | Ex.: 60 segundos |
-
-As execuções são feitas em ordem sorteada (e não em blocos de 5 repetições por configuração). Entre execuções será utilizado um período de **cooldown** para encerrar processos e reduzir interferências entre amostras.
-
----
-
-# 8. Procedimento experimental
-
-```mermaid
-flowchart TD
-    A["Preparar a máquina e o ambiente"] --> B["Configurar Nginx e segmentos"]
-    B --> C["Validar cliente e coleta"]
-    C --> D["Executar piloto"]
-    D --> E["Selecionar configuração"]
-    E --> F["Aplicar isolamento"]
-    F --> G["Iniciar stress-ng"]
-    G --> H["Aguardar warm-up"]
-    H --> I["Iniciar cliente"]
-    I --> J["Coletar métricas"]
-    J --> K["Salvar CSV"]
-    K --> L{"5 repetições?"}
-    L -->|"Não"| G
-    L -->|"Sim"| M["Cooldown"]
-    M --> N{"16 configurações?"}
-    N -->|"Não"| E
-    N -->|"Sim"| O["Análise estatística"]
-    O --> P["Gráficos e conclusões"]
-```
-
-### Etapas
-
-1. Preparar a máquina Linux.
-2. Configurar o Nginx e os segmentos de vídeo.
-3. Validar o cliente sintético.
-4. Registrar o ambiente em `docs/ambiente.md`.
-5. Executar o piloto.
-6. Para cada configuração, aplicar o mecanismo de isolamento.
-7. Iniciar o `stress-ng`.
-8. Aguardar o warm-up.
-9. Iniciar o cliente.
-10. Coletar as métricas durante o período definido.
-11. Salvar a execução em um novo CSV.
-12. Repetir cinco vezes.
-13. Executar cooldown.
-14. Passar para a próxima configuração.
-15. Ao final, analisar os dados e gerar os gráficos.
-
----
-
-# Registro dos resultados
-
-Os resultados brutos ficam em `resultados/brutos/`. Cada **rodada** gera um CSV novo (uma linha por execução), nunca sobrescrito, com um `_meta.json` (semente, argumentos, kernel) e a latência de cada requisição em `amostras/`. A ordem das execuções é sorteada (semente registrada) para que o horário não se confunda com o efeito dos fatores.
-
-```text
-resultados/brutos/
-├── rodada1_2026-10-16.csv
-├── rodada1_2026-10-16_meta.json
-└── amostras/
-    └── <run_id>.csv.gz
-```
-
-Colunas do CSV:
-
-| Coluna | Conteúdo |
+| Item | Situação |
 |---|---|
-| rodada, run_id, ordem | Identificação e posição no sorteio |
-| modo, nivel_contencao, rep | Configuração (C01–C16 = modo × nível) e repetição |
-| inicio_iso, duracao_s | Data/hora e duração da medição |
-| n_req, n_falhas | Requisições feitas e falhas |
-| thr_req_s, thr_MBps | Throughput |
-| lat_media_ms, lat_mediana_ms, lat_p95_ms, lat_p99_ms, lat_max_ms | Latência |
-| reb_20ms, reb_50ms, reb_100ms | Fração de segmentos acima do limiar (proxy de rebuffering) |
-| cpu_servidor_pct, cpu_host_pct, loadavg1 | Uso de CPU |
-| ctx_vol, ctx_invol | Context switches do servidor |
-| psi_some_us_por_s | PSI de CPU |
-| descartada, obs | Se a execução foi descartada e por quê |
+| Ambiente, scripts, execução automatizada, coleta | Pronto; roda na máquina Linux do Davi |
+| Estudo piloto (rodada 5: 60 execuções, 3 repetições) | Concluído; resultados em `analise/saida/piloto_rodada5/` |
+| Rodadas 7 e 8 (11/11): `--cpus 4`, governador `performance`, controlador em duas fases; 60 execuções cada, 3 repetições × 8 s | Concluídas; análise em `analise/saida/rodada7/` e `rodada8/`. A rodada 6 foi um teste rápido |
+| Tratamento estatístico e gráficos | Pronto (`analise/estatistica.py`), aplicado ao piloto |
+| Artigo | Estrutura completa em `latex/artigo.tex`; usa os resultados do **piloto** |
+| **Coleta definitiva** (30 repetições × 30 s) | **Concluída** em 22/11/2026 (rodada 10: 600 execuções, 0 descartadas). Análise em `analise/saida/definitiva/`; figuras e tabelas do artigo em `latex/figuras/` (`analise/figuras_artigo.py --rodadas 10`) |
+| Confinamento a 4 CPUs e controlador em duas fases | Avaliados nas rodadas 7 e 8: com o confinamento o P99 passou a subir com a contenção (Spearman espera × P99 = 0,58 e 0,66) |
+| Papel do eBPF | O controlador lê `/proc/PID/schedstat`; o eBPF (`fila_cpu.bt`) mede a mesma espera de forma independente (validação) |
 
----
+### O que o piloto mostrou (rodada 5, 12 CPUs livres, sem confinamento)
 
-# Limitações e ameaças à validade
+- A espera do Nginx na fila cresce cerca de 200× (0,6 → 123 ms/s) com 24 processos de estresse.
+- Todos os mecanismos reduzem essa espera (5 a 15×); o eBPF e o `schedstat` medem o mesmo valor (19,2 × 18,8 ms/s).
+- O P99 **não** acompanhou a espera (Spearman ρ = −0,03). H1 e a segunda metade de H3 não se confirmaram nesse cenário.
+- O controlador adaptativo reagiu em ~0,5 s após o início do tráfego, mas, na versão do piloto, reduziu a carga de
+  ~10 para ~2,7 CPUs; o `cgroup` por pesos protegeu o Nginx sem esse custo. H4 não foi sustentada.
+- Com 3 repetições nenhum teste estatístico pode ser significativo (menor p possível = 0,1).
 
-- **Plataforma local:** os resultados representam a máquina Linux utilizada no experimento.
-- **Recursos limitados:** a máquina possui 8 GB de RAM e 12 CPUs lógicas.
-- **Carga sintética:** `stress-ng` não representa perfeitamente uma aplicação real.
-- **Cliente sintético:** o comportamento é simplificado e não reproduz toda a dinâmica de clientes reais.
-- **Hardware único:** os resultados valem para essa máquina; outras podem saturar em níveis diferentes.
-- **Streaming simplificado:** o experimento não pretende reproduzir integralmente um serviço comercial de streaming.
+Detalhes e problemas metodológicos: `docs/relatorio_piloto.md`.
 
-As principais medidas de mitigação são manter o conteúdo, a configuração do cliente e o procedimento constantes, monitorar memória/swap e registrar o ambiente antes das coletas.
+## Desenho experimental (coleta definitiva)
 
----
-
----
-
-# Estrutura do repositório
-
-```text
-.
-├── README.md
-├── executar_piloto.sh          # roda o piloto de ponta a ponta
-├── docs/
-│   ├── ambiente.md
-│   └── relatorio_piloto.md     # resultados e problemas do piloto
-├── orquestrador/
-│   ├── README.md
-│   └── run_experimento.py
-├── workloads/
-│   ├── README.md
-│   ├── cliente_streaming.py
-│   └── gerar_segmentos.sh
-├── configs/
-│   ├── README.md
-│   └── nginx.conf.tpl
-├── resultados/
-│   ├── README.md
-│   └── brutos/                 # CSVs, _meta.json e amostras/
-├── analise/
-│   ├── README.md
-│   ├── analisar.py
-│   └── saida/                  # resumo e gráficos
-└── latex/
-    ├── README.md
-    └── artigo.tex
-```
-
-| Pasta | Conteúdo |
+| Item | Valor |
 |---|---|
-| `docs/` | Registro do ambiente e relatório do piloto |
-| `orquestrador/` | Script que automatiza os experimentos |
-| `workloads/` | Cliente sintético e gerador de segmentos |
-| `configs/` | Modelo de configuração do Nginx |
-| `resultados/` | Dados brutos coletados |
-| `analise/` | Estatística e gráficos |
-| `latex/` | Documentação final do projeto |
+| Modos | sem isolamento; afinidade (`taskset`); cgroups por pesos; prioridade (`nice`); **adaptativo** |
+| Níveis de contenção | 0, K/2, K, 2K processos do `stress-ng`; com K = 4 CPUs: **0, 2, 4, 8** |
+| Confinamento | Nginx, cliente e `stress-ng` restritos às CPUs 0..K−1 (`--cpus 4`); orquestrador e monitor nas demais |
+| Governador de CPU | `performance` durante a rodada (restaurado ao final) |
+| Configurações | 5 × 4 = 20 |
+| Repetições | 30 por configuração, 30 s cada, 600 execuções (~6 h; com janela de 10 s, ~2 h) |
+| Carga | 20 espectadores, ~5 req/s cada, 20 segmentos de 400 KB (aleatórios; **não** é HLS/DASH real) |
+| Ordem | sorteada com semente registrada; aquecimento 2 s; resfriamento entre execuções; nenhuma rodada sobrescreve outra |
 
----
+### Métricas
 
-# Referências
+Latência (média, P95, P99), vazão, rebuffering (fração de segmentos acima de 20 ms; limites menores podem ser
+recalculados a partir de `resultados/brutos/amostras/`), **espera do Nginx na fila** (`run_delay` em ms/s), **CPU obtida
+pela carga** (custo da mitigação), uso de CPU, trocas de contexto, PSI, ações e tempo de reação do controlador.
 
-- Documentação do Linux sobre cgroups v2: https://docs.kernel.org/admin-guide/cgroup-v2.html
-- Documentação do Linux sobre PSI: https://docs.kernel.org/accounting/psi.html
-- stress-ng: https://github.com/ColinIanKing/stress-ng
+### Estatística
 
+Unidade de análise = execução. Mediana, IQR e IC 95% da mediana (bootstrap, 10 000 reamostragens); cada modo contra
+"sem isolamento" no mesmo nível por Mann–Whitney bilateral, delta de Cliff e correção de Holm; correlação de Spearman
+entre espera e P99.
 
 ## Mitigação adaptativa (modo `adaptativo`)
 
-5º modo do orquestrador: `orquestrador/controlador.py` mede a espera do worker do Nginx na fila de execução
-(`/proc/PID/schedstat`) a cada 200 ms e, se ela passar do limiar por 2 janelas seguidas, aperta o teto de CPU
-(`cpu.max`/`cpu.shares`) do grupo do `stress-ng` e aumenta o peso do servidor; relaxa quando a espera cai.
-`workloads/fila_cpu.bt` mede a mesma espera com eBPF (bpftrace; opcional, `--ebpf`).
-Calibração dos limiares: `--ctl-observar` + `analise/resumo_controlador.py`. Níveis padrão: 0, N/2, N, 2N. `--cpus K` confina Nginx, cliente e carga às CPUs 0..K-1 (N passa a valer K).
+`orquestrador/controlador.py`, a cada 200 ms: lê a espera do worker do Nginx na fila (`/proc/PID/schedstat`); se passar do
+limiar por 2 janelas seguidas, sobe um degrau; se ficar abaixo do limiar baixo por 10 janelas, relaxa. Degraus:
+
+| Degrau | Peso do Nginx | Peso da carga | Teto da carga |
+|---|---|---|---|
+| 0 | 100 | 100 | — |
+| 1 | 400 | 10 | — |
+| 2 | 400 | 10 | 50% das CPUs |
+| 3 | 400 | 10 | 25% |
+| 4 | 400 | 10 | 10% |
+
+Só atua nos grupos do experimento (`so_servidor`, `so_carga`). `--ctl-observar` só registra a decisão.
+Limiares: `--ctl-alto` (0,02) e `--ctl-baixo` (0,005), valores iniciais **a calibrar** na máquina de coleta com
+`--ctl-observar` e `analise/resumo_controlador.py`.
+
+`workloads/fila_cpu.bt` (bpftrace, opcional, `--ebpf`) mede a mesma espera por tracepoints do escalonador. Hoje serve para
+**validar** o `schedstat`; alimentar o controlador com ele é trabalho futuro. O `sched_ext` é suportado pelo kernel do Davi,
+mas não é usado.
+
+## Como executar
+
+Passo a passo completo, calibração e solução de problemas: **`docs/como_rodar.md`**. Resumo (Linux, `sudo`, internet):
+
+```bash
+sudo CPUS=4 ESPECTADORES=20 NIVEIS="0 8" bash executar_piloto.sh 1 6    # teste rápido (~3 min)
+sudo CPUS=4 ESPECTADORES=20 bash executar_piloto.sh 30 30                # coleta definitiva (~6 h)
+python3 analise/estatistica.py --rodadas N --nome definitiva             # estatística e figuras
+```
+
+## Estrutura do repositório
+
+```
+orquestrador/   run_experimento.py (orquestração), controlador.py (mitigação adaptativa)
+workloads/      cliente_streaming.py, gerar_segmentos.sh, fila_cpu.bt (eBPF)
+configs/        nginx.conf.tpl
+analise/        analisar.py (figuras do piloto), estatistica.py (tratamento final), resumo_controlador.py
+resultados/     brutos/ (CSV por rodada, amostras por requisição, logs do controlador)
+docs/           como_rodar.md, ambiente.md, relatorio_piloto.md
+latex/          artigo.tex, artigo.pdf, figuras/
+executar_piloto.sh
+```
+
+Dados: `resultados/brutos/rodadaN_<data>.csv` (uma linha por execução; colunas incluem `descartada` e `obs`),
+`..._meta.json` (semente, argumentos, kernel), `amostras/rN_xxx.csv.gz` (latência de cada requisição),
+`controlador/rN_xxx.csv` (sinal e degrau a cada 200 ms). Rodadas nunca são sobrescritas.
+
+## Limitações conhecidas
+
+Cliente sintético na mesma máquina; uma única máquina e kernel; limiares do controlador ainda não calibrados para a
+máquina de coleta; sobrecarga do eBPF não medida; `stress-ng` é carga puramente de CPU; execuções de rodadas com
+parâmetros diferentes (ex.: intervalo entre requisições) não são comparáveis. Ver "Ameaças à Validação" no artigo.

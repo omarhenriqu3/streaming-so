@@ -1,0 +1,22 @@
+\begin{table}[t]
+\centering
+\footnotesize
+\caption{Adaptativo: degrau em que o controlador terminou cada execu\c{c}\~ao, por n\'ivel. P99 e CPU da carga: medianas. An\'alise explorat\'oria.}
+\label{tab:degrau}
+\begin{tabular}{clcccc}
+\toprule
+\textbf{N\'ivel} & \textbf{Degrau} & \textbf{Exec.} & \textbf{P99 (ms)} & \textbf{CPU} & \textbf{Espera} \\
+\midrule
+2 & 0 (sem a\c{c}\~ao) & 28 & 1,12 & 2,00 & 1,4 \\
+2 & 1 (s\'o pesos) & 2 & 1,32 & 2,00 & 1,4 \\
+4 & 2 (teto 50\%) & 1 & 2,06 & 1,44 & 5,0 \\
+4 & 3 (teto 25\%) & 9 & 2,16 & 1,33 & 5,2 \\
+4 & 4 (teto 10\%) & 20 & 2,31 & 0,54 & 6,4 \\
+8 & 1 (s\'o pesos) & 1 & 5,13 & 2,35 & 3,5 \\
+8 & 2 (teto 50\%) & 9 & 4,07 & 2,37 & 3,3 \\
+8 & 3 (teto 25\%) & 7 & 3,28 & 1,31 & 3,3 \\
+8 & 4 (teto 10\%) & 13 & 4,18 & 0,60 & 3,8 \\
+\bottomrule
+\end{tabular}
+\par\vspace{2pt}{\scriptsize CPU em n\'ucleos; espera em ms/s.}
+\end{table}

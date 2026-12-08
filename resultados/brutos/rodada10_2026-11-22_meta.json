@@ -1,0 +1,38 @@
+{
+  "semente": 1795358186,
+  "ncpu": 4,
+  "ncpu_total": 12,
+  "governador_anterior": [
+    "powersave"
+  ],
+  "args": {
+    "rodada": 10,
+    "repeticoes": 30,
+    "duracao": 30.0,
+    "warmup": 2.0,
+    "cooldown": 2.0,
+    "espectadores": 20,
+    "intervalo": 0.2,
+    "semente": null,
+    "modos": [
+      "sem_isolamento",
+      "affinity",
+      "cgroup",
+      "prioridade",
+      "adaptativo"
+    ],
+    "niveis": [
+      0,
+      2,
+      4,
+      8
+    ],
+    "cpus": 4,
+    "governador": "performance",
+    "ctl_alto": 0.004,
+    "ctl_baixo": 0.001,
+    "ctl_observar": false,
+    "ebpf": false
+  },
+  "kernel": "7.0.0-43-generic"
+}

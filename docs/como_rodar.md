@@ -159,6 +159,7 @@ Junto: a saída do passo 2, a tabela do passo 4 e a tabela do fim do passo 5.
 | `thr=0.0` e `p99=nan` em todas | Nginx sem acesso aos vídeos: `sudo chmod -R o+rX workloads/video` e `tail -5 /tmp/so_run/error.log`. |
 | Falha ao instalar pacotes | Sem internet. Em Fedora/Arch instale `nginx`, `stress-ng`, `python3-pandas` e `python3-matplotlib` manualmente. |
 | Erro em `cpu.max` ou `cgroup.subtree_control` | Copie a mensagem inteira e o resultado de `stat -fc %T /sys/fs/cgroup`. O caminho cgroup v2 ainda não foi exercitado em máquina real. |
+| Todas as execuções com `erro: ... nginx ... exit status 1` (ou `a porta 8080 já está em uso`) | Sobra de uma execução anterior ou outro programa na porta 8080. Rode `sudo ss -ltnp | grep 8080` e `tail -5 /tmp/so_run/error.log`, faça a **Limpeza** (abaixo) e rode de novo. O script agora aborta após 3 falhas seguidas e mostra o motivo. |
 | `rodada ... já existe` | Rode o script de novo: ele escolhe o próximo número. |
 | No modo adaptativo `ctl_acoes` é sempre 0 com contenção alta | Limiar alto demais: refaça o passo 4 e use `CTL_ALTO` menor. |
 | Computador lento ou trava | Reinicie, feche outros programas, tente `ESPECTADORES=10`. |
@@ -177,5 +178,5 @@ sudo rm -rf /tmp/so_run
 
 ## Coleta definitiva
 
-Depois de validar tudo: `sudo CPUS=4 ESPECTADORES=20 CTL_ALTO=... CTL_BAIXO=... bash executar_piloto.sh 10 30`
-(10 repetições, 30 s; cerca de 2 horas). Combinar antes com a dupla.
+Depois de validar tudo: `sudo CPUS=4 ESPECTADORES=20 CTL_ALTO=... CTL_BAIXO=... bash executar_piloto.sh 30 30`
+(30 repetições, 30 s; 600 execuções, cerca de 6 horas; se precisar encurtar, use `bash executar_piloto.sh 30 10`, cerca de 2 horas). Combinar antes com a dupla e deixar o notebook na tomada, sem suspensão.
